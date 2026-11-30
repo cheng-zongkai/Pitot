@@ -32,6 +32,6 @@ These checks need matching hardware or a clean Windows installation. Search [exi
 
 ## Release
 
-`0.1.1` (2026-11-25) is the first published release. The earlier `0.1.0` tag still exists, but its release was removed before publication. The [release workflow](environment.md#releasing) publishes an unsigned installer and portable zip ([D-091](decisions/D-091.md)). `scripts/repack-adlx.ps1` packs the locally built `PitotAdlx.dll` and `PitotAdlx-EULA.txt` into both ([D-033](decisions/D-033.md)).
+The latest release is [0.1.2](https://github.com/cheng-zongkai/Pitot/releases/tag/0.1.2) (2026-11-30). It updates per-process disk accounting ([D-092](decisions/D-092.md)) and adds a Used/Free toggle to the Storage panel. The [release workflow](environment.md#releasing) publishes an unsigned installer and portable zip ([D-091](decisions/D-091.md)). Both published packages include the locally built `PitotAdlx.dll` and `PitotAdlx-EULA.txt` ([D-033](decisions/D-033.md)).
 
 Code signing for the [binaries](environment.md#signing-release-binaries) and installer, and review of the end-user agreement, are pending.
