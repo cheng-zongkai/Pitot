@@ -112,6 +112,8 @@ constexpr Strings kChinese{
 
     .kStorageNotFound = L"未找到磁盘",
     .kDiskUnnamed = L"磁盘 %u",
+    .kStorageUsed = L"已用",
+    .kStorageFree = L"剩余",
     .kStorageActive = L"活动时间",
     .kStorageTemp = L"温度",
     .kColumnRead = L"读取",
@@ -325,6 +327,9 @@ constexpr Strings kChinese{
     .kSetNetUnitBits = L"比特 (Kbps、Mbps)",
     .kSetNetUnitKilo = L"固定 KB/s",
     .kSetNetUnitMega = L"固定 MB/s",
+    .kSetStorageSpace = L"存储容量显示",
+    .kSetStorageUsed = L"已用容量",
+    .kSetStorageFree = L"剩余容量",
     .kHotTitle = L"温度过高",
     .kHotBody = L"%s 已到 %s，超过高温阈值 %s",
 };
@@ -433,6 +438,8 @@ constexpr Strings kEnglish{
 
     .kStorageNotFound = L"No drives found",
     .kDiskUnnamed = L"Disk %u",
+    .kStorageUsed = L"Used",
+    .kStorageFree = L"Free",
     .kStorageActive = L"Active time",
     .kStorageTemp = L"Temp",
     .kColumnRead = L"Read",
@@ -646,6 +653,9 @@ constexpr Strings kEnglish{
     .kSetNetUnitBits = L"Bits (Kbps, Mbps)",
     .kSetNetUnitKilo = L"Always KB/s",
     .kSetNetUnitMega = L"Always MB/s",
+    .kSetStorageSpace = L"Storage capacity bar",
+    .kSetStorageUsed = L"Used space",
+    .kSetStorageFree = L"Free space",
     .kHotTitle = L"High temperature",
     .kHotBody = L"%s is at %s, above the hot threshold of %s",
 };

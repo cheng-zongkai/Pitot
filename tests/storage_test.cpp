@@ -97,11 +97,15 @@ TEST_CASE("storage: one disk's capacity is used / total") {
     const auto c = pitot::sampler::DiskCapacity(d);
     CHECK(c.has_value());
     CHECK(c->used_bytes == 400 * kGB);
+    CHECK(c->free_bytes() == 112 * kGB);
     CHECK(c->total_bytes == 512 * kGB);
     SetCapacity(d, 0, 0);
     CHECK(!pitot::sampler::DiskCapacity(d));
     SetCapacity(d, 100 * kGB, 150 * kGB);
-    CHECK(pitot::sampler::DiskCapacity(d)->used_bytes == 0);
+    const auto clamped = pitot::sampler::DiskCapacity(d);
+    CHECK(clamped.has_value());
+    CHECK(clamped->used_bytes == 0);
+    CHECK(clamped->free_bytes() == 100 * kGB);
 }
 
 TEST_CASE("storage: per-disk capacities add up to the total") {
@@ -110,10 +114,15 @@ TEST_CASE("storage: per-disk capacities add up to the total") {
     SetCapacity(s.disks[0], 512 * kGB, 300 * kGB);
     SetCapacity(s.disks[2], 1000 * kGB, 250 * kGB);
     uint64_t used = 0;
+    uint64_t free = 0;
     for (int i = 0; i < s.count; ++i) {
         if (const auto c = pitot::sampler::DiskCapacity(s.disks[static_cast<size_t>(i)])) {
             used += c->used_bytes;
+            free += c->free_bytes();
         }
     }
-    CHECK(used == pitot::sampler::TotalStorageCapacity(s)->used_bytes);
+    const auto sum = pitot::sampler::TotalStorageCapacity(s);
+    CHECK(sum.has_value());
+    CHECK(used == sum->used_bytes);
+    CHECK(free == sum->free_bytes());
 }

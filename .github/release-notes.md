@@ -1,3 +1,9 @@
+## What's new in 0.1.2
+
+- Storage reports buffered disk writes under the application that issued them.
+- The Storage capacity card can show used or free space and remembers the selected view.
+- The kernel ETW session now runs only while the Network panel needs it.
+
 ## Downloads
 
 | File | What it is |

@@ -31,6 +31,7 @@ Settings are stored in `%APPDATA%\Pitot\config.ini` (UTF-16LE with BOM, read/wri
 | Flyout | Visible tiles | All six | `[flyout] tiles` |
 | Flyout | Trend line window (`60`, `300`, `900`, `3600` s) | `60` | `[flyout] history` |
 | Flyout | Initial panel (`last` or panel id), auto-close, process rows (`3`–`10`) | `last`, `1`, `8` | `[flyout] open_panel`, `auto_close`, `process_rows` |
+| Flyout | Storage capacity bar (`used` / `free`) | `used` | `[flyout] storage_space` |
 | Sensors | PawnIO status and install action | — | — |
 | Sensors | Unit (`c`/`f`), warn/hot thresholds (always stored in °C), hot alert | `c`, `60`/`80`, `0` | `[sensors] unit`, `warn`, `hot`, `notify` |
 | Sensors | Per-sensor visibility (`0`/`1`) and custom alias | All visible, default name | `[sensor.<key>] visible`, `alias` |
@@ -90,6 +91,8 @@ open_panel = last
 tiles = cpu, gpu, memory, storage, network, sensors
 ; 60 / 300 / 900 / 3600 seconds
 history = 60
+; used / free
+storage_space = used
 
 [network]
 ; empty = Auto, otherwise adapter InterfaceGuid

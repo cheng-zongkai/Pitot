@@ -29,5 +29,7 @@ inline constexpr UINT kEndProcessResult = WM_APP + 10;
 inline constexpr UINT kThemeApplied = WM_APP + 11;
 // 高温通知临时通知区图标的回调（D-079）。lParam 低位是 NIN_* 事件（NOTIFYICON_VERSION_4）
 inline constexpr UINT kHotNotify = WM_APP + 12;
+// 浮窗存储面板切换了容量条模式。用 SendMessage 同步发，wParam 为 1 表示剩余容量，0 表示已用容量
+inline constexpr UINT kStorageSpaceMode = WM_APP + 13;
 
 }  // namespace pitot::msg

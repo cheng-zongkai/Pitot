@@ -35,34 +35,9 @@ bool LoopbackV6(const void* data) noexcept {
 
 }  // namespace
 
-ParsedEvent ParseEvent(const GUID& provider, uint8_t opcode, const void* data, size_t length, bool pointer64) noexcept {
+ParsedEvent ParseEvent(const GUID& provider, uint8_t opcode, const void* data, size_t length) noexcept {
     ParsedEvent e;
     if (!data) {
-        return e;
-    }
-    if (SameGuid(provider, kThreadGuid)) {
-        if (length < kThreadTidOffset + 4) {
-            return e;
-        }
-        if (opcode == kThreadStart || opcode == kThreadDcStart) {
-            e.kind = EventKind::ThreadStart;
-            e.pid = ReadU32(data, kThreadPidOffset);
-        } else if (opcode == kThreadEnd) {
-            e.kind = EventKind::ThreadEnd;
-        } else {
-            return e;
-        }
-        e.tid = ReadU32(data, kThreadTidOffset);
-        return e;
-    }
-    if (SameGuid(provider, kDiskIoGuid)) {
-        // 偏移按 64 位指针算；本程序只有 x64 版，内核事件总是 64 位
-        if (!pointer64 || length < kDiskIssuingTidOffset + 4 || (opcode != kDiskRead && opcode != kDiskWrite)) {
-            return e;
-        }
-        e.kind = opcode == kDiskRead ? EventKind::DiskRead : EventKind::DiskWrite;
-        e.tid = ReadU32(data, kDiskIssuingTidOffset);
-        e.bytes = ReadU32(data, kDiskSizeOffset);
         return e;
     }
     if (SameGuid(provider, kTcpIpGuid) || SameGuid(provider, kUdpIpGuid)) {

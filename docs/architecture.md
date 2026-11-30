@@ -14,7 +14,7 @@ The monitor has two long-lived application threads and a third application threa
 
 1. **UI thread** handles input and renders the strip and flyout. It reads the latest complete snapshot from the triple buffer. It does no hardware, disk, or network I/O in drawing or input callbacks. Explorer shares the strip's input queue, so blocking this thread can stall the taskbar.
 2. **Sampling thread** owns collection, aggregates data into a `Snapshot`, publishes it to a single-writer/single-reader triple buffer, and posts `kSnapshotReady` to the UI. The UI acquires the read slot before updating the surfaces and trends. The sampler manages on-demand collectors, vendor GPU libraries, and the ETW session. See [Sampling](subsystems/sampling.md).
-3. **ETW consumer thread** receives kernel events for per-process storage and network rates. The sampler runs the session only while one of those panels is visible and consumes its results at sampling boundaries. See [ETW process I/O](subsystems/etw.md).
+3. **ETW consumer thread** receives kernel events for per-process network rates. The sampler runs the session only while the Network panel is visible and consumes its results at sampling boundaries. See [ETW process I/O](subsystems/etw.md).
 
 ```text
 Windows APIs / devices --> Sampler --> Snapshot triple buffer --> Monitor UI

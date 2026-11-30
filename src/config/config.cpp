@@ -91,7 +91,9 @@ constexpr wchar_t kFlyoutZh[] =
     L"; 显示哪些磁贴，逗号分开：cpu、gpu、memory、storage、network、sensors\r\n"
     L"tiles = cpu, gpu, memory, storage, network, sensors\r\n"
     L"; 趋势线覆盖多长时间（秒）：60、300、900 或 3600。只在内存里记，重启后从头开始\r\n"
-    L"history = 60\r\n";
+    L"history = 60\r\n"
+    L"; 存储面板容量条显示：used 已用容量，free 剩余容量\r\n"
+    L"storage_space = used\r\n";
 
 constexpr wchar_t kSensorsZh[] =
     L"[sensors]\r\n"
@@ -179,7 +181,9 @@ constexpr wchar_t kFlyoutEn[] =
     L"; Tiles to show, comma-separated: cpu, gpu, memory, storage, network, sensors\r\n"
     L"tiles = cpu, gpu, memory, storage, network, sensors\r\n"
     L"; Time covered by the trend lines, in seconds: 60, 300, 900 or 3600. Kept in memory only\r\n"
-    L"history = 60\r\n";
+    L"history = 60\r\n"
+    L"; Storage panel capacity bar: used or free space\r\n"
+    L"storage_space = used\r\n";
 
 constexpr wchar_t kSensorsEn[] =
     L"[sensors]\r\n"
@@ -278,6 +282,7 @@ constexpr KeyDefault kAddedKeys[] = {
     {kStrip, L"net_unit", L"auto"},
     {kFlyout, L"tiles", L"cpu, gpu, memory, storage, network, sensors"},
     {kFlyout, L"history", L"60"},
+    {kFlyout, L"storage_space", L"used"},
     {kSensors, L"unit", L"c"},
     {kSensors, L"notify", L"0"},
 };
@@ -892,6 +897,10 @@ Config LoadConfig(const wchar_t* ini_path) {
     ReadNumber(ini_path, kFlyout, L"history", static_cast<float>(kMinHistorySeconds),
                static_cast<float>(kMaxHistorySeconds), history);
     c.flyout.history_seconds = static_cast<int>(history);
+    wchar_t storage_space[16];
+    if (ReadString(ini_path, kFlyout, L"storage_space", storage_space)) {
+        c.flyout.storage_free = _wcsicmp(storage_space, L"free") == 0;
+    }
 
     // [sensors]
     float warn = static_cast<float>(c.sensors.warn);

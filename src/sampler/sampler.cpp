@@ -106,14 +106,17 @@ void AccountTraffic(TrafficBook& book, const NetSampler& net, int reset_day, boo
     s.traffic_period_tx = period.tx;
 }
 
-void LogTopIo(const Snapshot& s) {
+void LogTopNet(const Snapshot& s) {
     for (int i = 0; i < s.top_net_count && i < 3; ++i) {
         const ProcessEntry& p = s.top_net[static_cast<size_t>(i)];
         log::Write(L"etw: net #%d [%s] down %.0f up %.0f B/s", i + 1, p.image, p.value, p.value2);
     }
+}
+
+void LogTopDisk(const Snapshot& s) {
     for (int i = 0; i < s.top_disk_count && i < 3; ++i) {
         const ProcessEntry& p = s.top_disk[static_cast<size_t>(i)];
-        log::Write(L"etw: disk #%d [%s] read %.0f write %.0f B/s", i + 1, p.image, p.value, p.value2);
+        log::Write(L"disk: top #%d [%s] read %.0f write %.0f B/s", i + 1, p.image, p.value, p.value2);
     }
 }
 
@@ -170,7 +173,7 @@ void Sampler::SetNetwork(const config::NetworkConfig& network) {
 
 void Sampler::SetPanel(int panel) {
     // 切到要单独采集的面板时立即采一轮，不等下一个周期
-    const bool on_demand = panel == kPanelGpu || panel == kPanelDisk || panel == kPanelNetwork;
+    const bool on_demand = panel == kPanelGpu || panel == kPanelNetwork;
     if (panel_.exchange(panel) != panel && on_demand && wake_event_) {
         SetEvent(wake_event_.get());
     }
@@ -264,19 +267,19 @@ void Sampler::Run() noexcept {
         bool gpu_top_valid = false;
         bool gpu_processes_due = false;
         ULONGLONG gpu_retry_at = 0;  // GPU 进程计数器打不开时，下次再试的时刻
-        // 磁盘 / 网络进程列表（ETW，D-037）：上次崩溃留下的会话先清掉
+        // 网络进程列表（ETW，D-007、D-092）：上次崩溃留下的会话先清掉
         etw::StopStaleSession();
         etw::KernelTrace trace;
         IoWindow io_window;
         IoPrime io_prime;
         std::vector<etw::IoSample> io_samples;
-        std::vector<IoProcessUsage> disk_usage;
         std::vector<IoProcessUsage> net_usage;
         EtwState etw_state = EtwState::Off;
         // 进程速率按 ETW 分界之间的 QPC 时长算（D-063），和事件时间戳同一时钟
         int64_t io_last_cut = 0;
         ULONGLONG io_started_tick = 0;
         int io_rounds = 0;
+        int disk_rounds = 0;
         auto stop_io = [&] {
             if (etw_state == EtwState::Off) {
                 return;
@@ -286,13 +289,12 @@ void Sampler::Run() noexcept {
             io_window.Reset();
             io_rounds = 0;
             std::vector<etw::IoSample>().swap(io_samples);
-            std::vector<IoProcessUsage>().swap(disk_usage);
             std::vector<IoProcessUsage>().swap(net_usage);
             etw_state = EtwState::Off;
             log::Memory(L"etw off");
         };
-        auto defer_io_drain = [&](ULONGLONG now, int panel) {
-            if (!io_prime.Retry(now, trace.HasActivity(panel == kPanelNetwork))) {
+        auto defer_io_drain = [&](ULONGLONG now) {
+            if (!io_prime.Retry(now, trace.HasActivity())) {
                 return false;
             }
             if (io_prime.FlushDue(now) && !trace.Flush()) {
@@ -321,10 +323,9 @@ void Sampler::Run() noexcept {
             const int panel = panel_.load();
             // 首批事件未交付时轻量检查并限次补刷；不要按 100 ms 重跑硬件和进程采集。
             // 用户唤醒不走此捷径，关闭浮窗和切换面板仍然立即处理。
-            if (result == WAIT_TIMEOUT && want_detail &&
-                (panel == kPanelDisk || panel == kPanelNetwork) &&
+            if (result == WAIT_TIMEOUT && want_detail && panel == kPanelNetwork &&
                 etw_state == EtwState::Starting && trace.running() &&
-                defer_io_drain(now, panel)) {
+                defer_io_drain(now)) {
                 next = io_prime.deadline();
                 continue;
             }
@@ -394,11 +395,20 @@ void Sampler::Run() noexcept {
             }
             if (want_detail) {
                 const int64_t detail_begin = Qpc();
-                detail.Sample(now, s.cpu_percent, process_rows_.load(), english_names_.load(), s);
+                detail.Sample(s.cpu_percent, process_rows_.load(), english_names_.load(), s);
                 if (detail_started) {
                     // 浮窗刚打开的这一轮要读进程名称和图标，耗时记一行，和浮窗的 open 日志对照（D-089）
                     log::Write(L"sampler: first detail sample %.1f ms", QpcSeconds(Qpc() - detail_begin) * 1000.0);
                 }
+                if (panel == kPanelDisk && s.top_disk_valid) {
+                    if (++disk_rounds == 5) {
+                        LogTopDisk(s);
+                    }
+                } else if (panel != kPanelDisk) {
+                    disk_rounds = 0;
+                }
+            } else {
+                disk_rounds = 0;
             }
 
             // 周期可在设置里改（[general] interval / sensor_interval）；传感器按基础周期的整数倍走
@@ -453,9 +463,9 @@ void Sampler::Run() noexcept {
                 s.top_gpu_valid = gpu_top_valid;
             }
 
-            // 一个会话同时供网络和存储面板；两个面板都离开就停（M6 验收：2 秒内）。
+            // ETW 会话只供网络面板（D-007、D-092），离开即停。
             // 启动失败后不每轮重试，等下次打开面板
-            const bool want_io = want_detail && (panel == kPanelDisk || panel == kPanelNetwork);
+            const bool want_io = want_detail && panel == kPanelNetwork;
             if (!want_io) {
                 stop_io();
             } else if (etw_state == EtwState::Off) {
@@ -467,7 +477,6 @@ void Sampler::Run() noexcept {
                     io_started_tick = started;
                     io_prime.Start(GetTickCount64());
                     io_window.Reserve(etw::KernelTrace::kMaxProcesses);
-                    disk_usage.reserve(etw::KernelTrace::kMaxProcesses);
                     net_usage.reserve(etw::KernelTrace::kMaxProcesses);
                     log::Memory(L"etw on");
                     break;
@@ -498,7 +507,7 @@ void Sampler::Run() noexcept {
                 } else if (!io_prime.pending() || action == IoPrime::Action::Drain) {
                     const ULONGLONG sampled = GetTickCount64();
                     // 完整采样可能跨过等待期限，因此取走事件前必须再次检查是否真的已交付。
-                    if (action != IoPrime::Action::Drain || !defer_io_drain(sampled, panel)) {
+                    if (action != IoPrime::Action::Drain || !defer_io_drain(sampled)) {
                         if (etw_flushed) {
                             trace.WaitForBuffers(etw_mark);
                         } else {
@@ -508,19 +517,19 @@ void Sampler::Run() noexcept {
                             trace.FlushThrough();
                         }
                         trace.Drain(io_samples);
-                        io_window.Update(io_samples, QpcSeconds(io_cut - io_last_cut), disk_usage, net_usage);
+                        io_window.Update(io_samples, QpcSeconds(io_cut - io_last_cut), net_usage);
                         io_last_cut = io_cut;
                         io_prime.Reset();
-                        detail.SampleIo(disk_usage, net_usage, process_rows_.load(), s);
-                        s.top_io_valid = true;
+                        detail.SampleNet(net_usage, process_rows_.load(), s);
+                        s.top_net_valid = true;
                         etw_state = EtwState::Ok;
                         if (io_rounds == 0) {
-                            log::Write(L"etw: first sample after %llu ms; %d net, %d disk groups", sampled - io_started_tick,
-                                       s.top_net_count, s.top_disk_count);
+                            log::Write(L"etw: first sample after %llu ms; %d net groups", sampled - io_started_tick,
+                                       s.top_net_count);
                         }
                         // 会话开了几秒后记一次前几名，方便和资源监视器对照
                         if (++io_rounds == 5) {
-                            LogTopIo(s);
+                            LogTopNet(s);
                         }
                     }
                 }

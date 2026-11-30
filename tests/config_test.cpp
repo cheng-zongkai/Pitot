@@ -83,7 +83,8 @@ bool SameNetwork(const pitot::config::NetworkConfig& n) {
 bool IsDefault(const Config& c) {
     return SameStyle(c.strip, StripStyle{}) && c.general.theme == ThemeMode::System && !c.general.accent &&
            !c.general.accent_light && !c.general.accent_dark &&
-           c.flyout.process_rows == pitot::config::FlyoutConfig{}.process_rows && SameNetwork(c.network);
+           c.flyout.process_rows == pitot::config::FlyoutConfig{}.process_rows &&
+           c.flyout.storage_free == pitot::config::FlyoutConfig{}.storage_free && SameNetwork(c.network);
 }
 
 }  // namespace
@@ -336,8 +337,9 @@ TEST_CASE("config: missing language key is added to an old general section") {
     TempIni ini;
     ini.Write(L"[general]\r\ntheme = dark\r\n\r\n[strip]\r\nitem_gap = 4\r\n\r\n[flyout]\r\n\r\n[network]\r\n\r\n[sensors]\r\n");
     // [general] 补 language、interval、sensor_interval；[strip] 补 click、style、position、all_taskbars、
-    // net_unit；[flyout] 补 auto_close、open_panel、tiles、history；[sensors] 补 unit、notify；再加 theme_switch 一节
-    CHECK(AppendMissingSections(ini.path()) == 15);
+    // net_unit；[flyout] 补 auto_close、open_panel、tiles、history、storage_space；[sensors] 补 unit、notify；
+    // 再加 theme_switch 一节
+    CHECK(AppendMissingSections(ini.path()) == 16);
     CHECK(AppendMissingSections(ini.path()) == 0);
     const Config c = LoadConfig(ini.path());
     CHECK(c.general.language == pitot::config::LanguageMode::Auto);
@@ -536,4 +538,16 @@ TEST_CASE("config: writing a sensor back to defaults removes its section") {
     CHECK(pitot::config::WriteSensorSetting(ini.path(), L"nvme.0", true, L""));
     c = LoadConfig(ini.path());
     CHECK(c.sensors.setting_count == 0);
+}
+
+TEST_CASE("config: flyout storage_space mode") {
+    TempIni ini;
+    ini.Write(L"[flyout]\r\nstorage_space = free\r\n");
+    CHECK(LoadConfig(ini.path()).flyout.storage_free);
+    ini.Write(L"[flyout]\r\nstorage_space = FREE\r\n");
+    CHECK(LoadConfig(ini.path()).flyout.storage_free);
+    ini.Write(L"[flyout]\r\nstorage_space = used\r\n");
+    CHECK(!LoadConfig(ini.path()).flyout.storage_free);
+    ini.Write(L"[flyout]\r\nstorage_space = bogus\r\n");
+    CHECK(!LoadConfig(ini.path()).flyout.storage_free);
 }

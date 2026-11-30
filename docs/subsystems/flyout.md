@@ -32,7 +32,7 @@ At least one tile stays enabled. The configurable trend history is shared with t
 
 - Rows are grouped by executable path and show the app description, count (`Name (N)`), and native icon. Clicking expands individual PIDs.
 - Hovering or opening a context menu locks row order while values keep updating (1.5 s stability interval). Right-click can end a PID or an entire group after inline confirmation. The background action skips critical and self PIDs and verifies creation time to avoid PID reuse.
-- Storage and network share the cards' exact [ETW sampling boundary](etw.md). Their lists omit a separate total row and retain recently active idle rows at zero for 5 s. The GPU panel shows `No process is using the GPU` when the GPU counter reports an empty list.
+- Storage uses per-process kernel disk counters ([Storage](storage.md#collection)) and Network uses the [ETW sampling boundary](etw.md). Both lists omit a separate total row and retain recently active idle rows at zero for 5 s. The GPU panel shows `No process is using the GPU` when the GPU counter reports an empty list.
 
 ## Verification
 

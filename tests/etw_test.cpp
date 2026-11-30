@@ -1,4 +1,4 @@
-// ETW 内核事件解析、定长哈希表、磁盘 / 网络进程列表（D-037）
+// ETW 内核网络事件解析、定长哈希表、网络进程列表（D-007、D-092）
 
 #include <algorithm>
 #include <array>
@@ -22,34 +22,6 @@ void Put32(std::array<unsigned char, N>& buf, size_t offset, uint32_t v) {
 
 }  // namespace
 
-TEST_CASE("etw: thread events give pid and tid") {
-    std::array<unsigned char, 74> buf{};
-    Put32(buf, 0, 1234);
-    Put32(buf, 4, 5678);
-    ParsedEvent e = ParseEvent(kThreadGuid, kThreadDcStart, buf.data(), buf.size(), true);
-    CHECK(e.kind == EventKind::ThreadStart && e.pid == 1234u && e.tid == 5678u);
-    e = ParseEvent(kThreadGuid, kThreadStart, buf.data(), buf.size(), true);
-    CHECK(e.kind == EventKind::ThreadStart);
-    e = ParseEvent(kThreadGuid, kThreadEnd, buf.data(), buf.size(), true);
-    CHECK(e.kind == EventKind::ThreadEnd && e.tid == 5678u);
-    // 会话结束时的枚举不用
-    CHECK(ParseEvent(kThreadGuid, kThreadDcEnd, buf.data(), buf.size(), true).kind == EventKind::None);
-    CHECK(ParseEvent(kThreadGuid, kThreadStart, buf.data(), 6, true).kind == EventKind::None);
-}
-
-TEST_CASE("etw: disk events use the issuing thread and transfer size") {
-    std::array<unsigned char, 52> buf{};
-    Put32(buf, 8, 65536);   // TransferSize
-    Put32(buf, 48, 4321);   // IssuingThreadId
-    ParsedEvent e = ParseEvent(kDiskIoGuid, kDiskRead, buf.data(), buf.size(), true);
-    CHECK(e.kind == EventKind::DiskRead && e.tid == 4321u && e.bytes == 65536u);
-    e = ParseEvent(kDiskIoGuid, kDiskWrite, buf.data(), buf.size(), true);
-    CHECK(e.kind == EventKind::DiskWrite);
-    CHECK(ParseEvent(kDiskIoGuid, 14, buf.data(), buf.size(), true).kind == EventKind::None);  // FlushBuffers
-    CHECK(ParseEvent(kDiskIoGuid, kDiskRead, buf.data(), 51, true).kind == EventKind::None);
-    CHECK(ParseEvent(kDiskIoGuid, kDiskRead, buf.data(), buf.size(), false).kind == EventKind::None);
-}
-
 TEST_CASE("etw: tcp and udp send / receive, loopback dropped") {
     std::array<unsigned char, 36> v4{};
     Put32(v4, 0, 900);
@@ -60,29 +32,29 @@ TEST_CASE("etw: tcp and udp send / receive, loopback dropped") {
     v4[12] = 198;  // 本地 198.18.0.1
     v4[13] = 18;
     v4[15] = 1;
-    ParsedEvent e = ParseEvent(kTcpIpGuid, kNetRecvV4, v4.data(), 28, true);
+    ParsedEvent e = ParseEvent(kTcpIpGuid, kNetRecvV4, v4.data(), 28);
     CHECK(e.kind == EventKind::NetReceive && e.pid == 900u && e.bytes == 1460u);
-    e = ParseEvent(kUdpIpGuid, kNetSendV4, v4.data(), 28, true);
+    e = ParseEvent(kUdpIpGuid, kNetSendV4, v4.data(), 28);
     CHECK(e.kind == EventKind::NetSend);
     // 18 是 TCPCopy（应用取走已收到的数据），算进来会重复
-    CHECK(ParseEvent(kTcpIpGuid, 18, v4.data(), 28, true).kind == EventKind::None);
+    CHECK(ParseEvent(kTcpIpGuid, 18, v4.data(), 28).kind == EventKind::None);
     v4[8] = 127;
     v4[12] = 127;
-    CHECK(ParseEvent(kTcpIpGuid, kNetSendV4, v4.data(), 36, true).kind == EventKind::None);
+    CHECK(ParseEvent(kTcpIpGuid, kNetSendV4, v4.data(), 36).kind == EventKind::None);
 
     std::array<unsigned char, 52> v6{};
     Put32(v6, 0, 77);
     Put32(v6, 4, 100);
     v6[8] = 0x20;  // 远端 2000::
     v6[24 + 15] = 1;
-    e = ParseEvent(kTcpIpGuid, kNetSendV6, v6.data(), v6.size(), true);
+    e = ParseEvent(kTcpIpGuid, kNetSendV6, v6.data(), v6.size());
     CHECK(e.kind == EventKind::NetSend && e.pid == 77u && e.bytes == 100u);
     v6[8] = 0;
     v6[8 + 15] = 1;  // 两端都是 ::1
-    CHECK(ParseEvent(kUdpIpGuid, kNetRecvV6, v6.data(), v6.size(), true).kind == EventKind::None);
-    CHECK(ParseEvent(kTcpIpGuid, kNetRecvV6, v6.data(), 39, true).kind == EventKind::None);
+    CHECK(ParseEvent(kUdpIpGuid, kNetRecvV6, v6.data(), v6.size()).kind == EventKind::None);
+    CHECK(ParseEvent(kTcpIpGuid, kNetRecvV6, v6.data(), 39).kind == EventKind::None);
     const GUID other = {1, 2, 3, {4, 5, 6, 7, 8, 9, 10, 11}};
-    CHECK(ParseEvent(other, kNetRecvV4, v4.data(), 28, true).kind == EventKind::None);
+    CHECK(ParseEvent(other, kNetRecvV4, v4.data(), 28).kind == EventKind::None);
 }
 
 TEST_CASE("etw: physical and tun traffic both reach the process list") {
@@ -97,31 +69,29 @@ TEST_CASE("etw: physical and tun traffic both reach the process list") {
     v4[13] = 168;
     v4[14] = 1;
     v4[15] = 20;
-    const ParsedEvent wlan = ParseEvent(kTcpIpGuid, kNetRecvV4, v4.data(), 28, true);
+    const ParsedEvent wlan = ParseEvent(kTcpIpGuid, kNetRecvV4, v4.data(), 28);
     Put32(v4, 0, 901);  // 应用走 TUN
     v4[12] = 198;
     v4[13] = 18;
     v4[14] = 0;
     v4[15] = 1;
-    const ParsedEvent tun = ParseEvent(kTcpIpGuid, kNetRecvV4, v4.data(), 28, true);
+    const ParsedEvent tun = ParseEvent(kTcpIpGuid, kNetRecvV4, v4.data(), 28);
     CHECK(wlan.kind == EventKind::NetReceive && tun.kind == EventKind::NetReceive);
-    const IoSample samples[] = {{wlan.pid, {0, 0, wlan.bytes, 0}}, {tun.pid, {0, 0, tun.bytes, 0}}};
+    const IoSample samples[] = {{wlan.pid, {wlan.bytes, 0}}, {tun.pid, {tun.bytes, 0}}};
     pitot::sampler::IoWindow window;
-    std::vector<pitot::sampler::IoProcessUsage> disk;
     std::vector<pitot::sampler::IoProcessUsage> net;
-    window.Update(samples, 1.0, disk, net);
+    window.Update(samples, 1.0, net);
     CHECK(net.size() == 2 && net[0].pid == 900 && net[1].pid == 901);
 }
 
 TEST_CASE("io rate uses this interval only") {
     // 上一轮是 0 时不能把这一轮平均成一半，否则卡片已经有流量、进程列表还是小数（D-060）
     pitot::sampler::IoWindow window;
-    std::vector<pitot::sampler::IoProcessUsage> disk;
     std::vector<pitot::sampler::IoProcessUsage> net;
-    window.Update({}, 1.0, disk, net);
+    window.Update({}, 1.0, net);
     CHECK(net.empty());
-    const IoSample burst[] = {{900, {0, 0, 1000, 0}}};
-    window.Update(burst, 1.0, disk, net);
+    const IoSample burst[] = {{900, {1000, 0}}};
+    window.Update(burst, 1.0, net);
     CHECK(net.size() == 1 && net[0].pid == 900 && net[0].first == 1000.0 && net[0].second == 0.0);
 }
 
@@ -282,16 +252,16 @@ TEST_CASE("etw: open map stays consistent under churn") {
 }
 
 namespace {
-// 按 pid 取出 Drain 结果里的磁盘写字节
-std::vector<std::pair<uint32_t, uint64_t>> DrainWrites(IoBuckets& b) {
+// 按 pid 取出 Drain 结果里的网络发送字节
+std::vector<std::pair<uint32_t, uint64_t>> DrainSends(IoBuckets& b) {
     std::vector<std::pair<uint32_t, uint64_t>> out;
-    b.Drain([&](uint32_t key, const IoCounters& c) { out.push_back({key, c.disk_write}); });
+    b.Drain([&](uint32_t key, const IoCounters& c) { out.push_back({key, c.net_send}); });
     std::sort(out.begin(), out.end());
     return out;
 }
-void Write(IoBuckets& b, uint32_t key, int64_t ts, uint64_t bytes) {
+void Send(IoBuckets& b, uint32_t key, int64_t ts, uint64_t bytes) {
     if (IoCounters* c = b.Slot(key, ts)) {
-        c->disk_write += bytes;
+        c->net_send += bytes;
     }
 }
 }  // namespace
@@ -300,18 +270,18 @@ TEST_CASE("io buckets: events after the cut wait for the next round") {
     IoBuckets b;
     CHECK(b.Init(4));
     // 还没有分界：全部记进本轮
-    Write(b, 1, 100, 10);
+    Send(b, 1, 100, 10);
     b.Cut(200);
-    Write(b, 1, 150, 5);   // 分界之前发生，刷新时才送达
-    Write(b, 1, 250, 7);   // 分界之后：下一轮
-    Write(b, 2, 300, 3);
+    Send(b, 1, 150, 5);   // 分界之前发生，刷新时才送达
+    Send(b, 1, 250, 7);   // 分界之后：下一轮
+    Send(b, 2, 300, 3);
     using V = std::vector<std::pair<uint32_t, uint64_t>>;
-    CHECK(DrainWrites(b) == (V{{1, 15}}));
+    CHECK(DrainSends(b) == (V{{1, 15}}));
     // 取走之后再到的、分界之前的事件不丢，记进下一轮
-    Write(b, 2, 180, 4);
+    Send(b, 2, 180, 4);
     b.Cut(400);
-    CHECK(DrainWrites(b) == (V{{1, 7}, {2, 7}}));
-    CHECK(DrainWrites(b).empty());
+    CHECK(DrainSends(b) == (V{{1, 7}, {2, 7}}));
+    CHECK(DrainSends(b).empty());
 }
 
 TEST_CASE("io buckets: merge reports entries lost to a full table") {
@@ -319,9 +289,9 @@ TEST_CASE("io buckets: merge reports entries lost to a full table") {
     CHECK(b.Init(3));  // 8 槽，最多 7 项
     b.Cut(100);
     for (uint32_t k = 1; k <= 7; ++k) {
-        Write(b, k, 50, 1);   // 本轮占满
+        Send(b, k, 50, 1);   // 本轮占满
     }
-    Write(b, 9, 150, 1);      // 下一轮
+    Send(b, 9, 150, 1);      // 下一轮
     CHECK(b.Cut(200) == 1u);  // 并不进去
     b.Release();
     CHECK(b.Slot(1, 0) == nullptr);
@@ -331,26 +301,23 @@ TEST_CASE("io window: rate is only the latest round") {
     using pitot::sampler::IoProcessUsage;
     using pitot::sampler::IoWindow;
     IoWindow window;
-    std::vector<IoProcessUsage> disk;
     std::vector<IoProcessUsage> net;
-    const IoSample first[] = {{10, {1000, 0, 0, 0}}, {20, {0, 0, 500, 100}}};
-    window.Update(first, 1.0, disk, net);
-    CHECK(disk.size() == 1 && disk[0].pid == 10u && disk[0].first == 1000.0 && disk[0].second == 0.0);
+    const IoSample first[] = {{20, {500, 100}}};
+    window.Update(first, 1.0, net);
     CHECK(net.size() == 1 && net[0].pid == 20u && net[0].first == 500.0 && net[0].second == 100.0);
 
-    // 速率只看这一轮：10 用新字节，20 没有新数据时速率是 0，不把上一轮再留一半（D-060）；
+    // 速率只看这一轮：20 没有新数据时速率是 0，不把上一轮再留一半（D-060）；
     // 行保留着（D-061）
-    const IoSample second[] = {{10, {3000, 2000, 0, 0}}, {30, {0, 0, 0, 800}}};
-    window.Update(second, 1.0, disk, net);
-    CHECK(disk.size() == 1 && disk[0].first == 3000.0 && disk[0].second == 2000.0);
+    const IoSample second[] = {{30, {0, 800}}};
+    window.Update(second, 1.0, net);
     CHECK(net.size() == 2 && net[0].pid == 20u && net[0].first == 0.0 && net[0].second == 0.0);
     CHECK(net[1].pid == 30u && net[1].second == 800.0);
 
     window.Reset();
-    window.Update({}, 1.0, disk, net);
-    CHECK(disk.empty() && net.empty());
-    window.Update({}, 0.0, disk, net);
-    CHECK(disk.empty());
+    window.Update({}, 1.0, net);
+    CHECK(net.empty());
+    window.Update({}, 0.0, net);
+    CHECK(net.empty());
 }
 
 TEST_CASE("io window: rows are held for a few seconds, then dropped") {
@@ -358,48 +325,44 @@ TEST_CASE("io window: rows are held for a few seconds, then dropped") {
     using pitot::sampler::IoWindow;
     IoWindow window;
     window.Reserve(8);
-    std::vector<IoProcessUsage> disk;
     std::vector<IoProcessUsage> net;
-    const IoSample once[] = {{5, {0, 0, 100, 0}}, {9, {0, 0, 0, 50}}};
-    window.Update(once, 1.0, disk, net);
+    const IoSample once[] = {{5, {100, 0}}, {9, {0, 50}}};
+    window.Update(once, 1.0, net);
     CHECK(net.size() == 2);
     // 之后的几轮都没有新数据：两行还在，速率 0，按 pid 排好
     bool held = true;
     for (int i = 0; i < 5; ++i) {
-        window.Update({}, 1.0, disk, net);
+        window.Update({}, 1.0, net);
         held = held && net.size() == 2 && net[0].pid == 5u && net[1].pid == 9u && net[0].first == 0.0 &&
                net[1].second == 0.0;
     }
     CHECK(held);
-    window.Update({}, 1.0, disk, net);
+    window.Update({}, 1.0, net);
     CHECK(net.empty());
 
     // 中途有新数据就重新计时；保留的行和新行按 pid 交错排好
-    window.Update(once, 1.0, disk, net);
+    window.Update(once, 1.0, net);
     for (int i = 0; i < 4; ++i) {
-        window.Update({}, 1.0, disk, net);
+        window.Update({}, 1.0, net);
     }
-    const IoSample again[] = {{7, {0, 0, 10, 0}}, {9, {0, 0, 0, 25}}};
-    window.Update(again, 1.0, disk, net);
+    const IoSample again[] = {{7, {10, 0}}, {9, {0, 25}}};
+    window.Update(again, 1.0, net);
     CHECK(net.size() == 3 && net[0].pid == 5u && net[0].first == 0.0);
     CHECK(net[1].pid == 7u && net[1].first == 10.0 && net[2].pid == 9u && net[2].second == 25.0);
-    window.Update({}, 1.0, disk, net);  // 5 已经过期，7、9 刚刷新过
+    window.Update({}, 1.0, net);  // 5 已经过期，7、9 刚刷新过
     CHECK(net.size() == 2 && net[0].pid == 7u && net[1].pid == 9u);
-    // 磁盘和网络各自计时，互不影响
-    CHECK(disk.empty());
 }
 
 TEST_CASE("io window: short initial round uses actual elapsed time") {
     using pitot::sampler::IoProcessUsage;
     using pitot::sampler::IoWindow;
     IoWindow window;
-    std::vector<IoProcessUsage> disk;
     std::vector<IoProcessUsage> net;
-    const IoSample first[] = {{20, {0, 0, 350, 0}}};
-    window.Update(first, 0.35, disk, net);
+    const IoSample first[] = {{20, {350, 0}}};
+    window.Update(first, 0.35, net);
     CHECK(net.size() == 1 && net[0].first > 999.9 && net[0].first < 1000.1);
-    const IoSample second[] = {{20, {0, 0, 1000, 0}}};
-    window.Update(second, 1.0, disk, net);
+    const IoSample second[] = {{20, {1000, 0}}};
+    window.Update(second, 1.0, net);
     CHECK(net.size() == 1 && net[0].first > 999.9 && net[0].first < 1000.1);
 }
 

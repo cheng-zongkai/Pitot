@@ -143,6 +143,10 @@ struct StorageReadings {
 struct StorageCapacity {
     uint64_t used_bytes = 0;
     uint64_t total_bytes = 0;
+
+    [[nodiscard]] uint64_t free_bytes() const noexcept {
+        return total_bytes >= used_bytes ? total_bytes - used_bytes : 0;
+    }
 };
 
 // 一块盘的已用 / 总量；没有卷、只读到一半或总量为 0 时为空
@@ -309,7 +313,7 @@ enum class PingState : uint8_t {
     Unresolved,   // 域名解析失败
 };
 
-// 按进程统计磁盘 / 网络读写（ETW 内核会话，D-037）的状态
+// 按进程统计网络收发（ETW 内核会话，D-007、D-092）的状态
 enum class EtwState : uint8_t {
     Off,       // 网络、存储面板都没打开
     Starting,  // 会话刚开，还没有第一轮结果
@@ -366,7 +370,7 @@ struct Snapshot {
     std::optional<uint64_t> commit_bytes;
     std::optional<uint64_t> commit_limit_bytes;
     std::optional<uint64_t> compressed_bytes;  // “Memory Compression”进程的工作集
-    // 进程快照：内存列表第一轮就有；CPU 列表要两轮之间的差值，第一轮 top_cpu_valid 为假。
+    // 进程快照：内存列表第一轮就有；CPU 和磁盘列表要两轮之间的差值，第一轮 valid 为假。
     // 浮窗刚打开时 250 ms 后补采第二轮（D-046），不用等一个完整周期
     bool top_valid = false;
     bool top_cpu_valid = false;
@@ -374,15 +378,18 @@ struct Snapshot {
     std::array<ProcessEntry, kMaxTopProcesses> top_cpu{};
     int top_memory_count = 0;
     std::array<ProcessEntry, kMaxTopProcesses> top_memory{};
+    // 磁盘进程列表来自 SystemExtendedProcessInformation 的 PROCESS_DISK_COUNTERS（D-092）。
+    // value 是读取，value2 是写入，字节/秒
+    bool top_disk_valid = false;
+    int top_disk_count = 0;
+    std::array<ProcessEntry, kMaxTopProcesses> top_disk{};
     // GPU 进程列表只在 GPU 面板打开时采（PDH GPU 计数器开销大）；利用率要两轮，第一轮 top_gpu_valid 为假
     bool top_gpu_valid = false;
     int top_gpu_count = 0;
     std::array<ProcessEntry, kMaxTopProcesses> top_gpu{};
-    // 磁盘 / 网络进程列表（ETW）只在存储或网络面板打开时采。value 是读取 / 下载，value2 是写入 / 上传，字节/秒
+    // 网络进程列表（ETW）只在网络面板打开时采。value 是下载，value2 是上传，字节/秒
     EtwState etw_state = EtwState::Off;
-    bool top_io_valid = false;  // 会话开了一轮以上
-    int top_disk_count = 0;
-    std::array<ProcessEntry, kMaxTopProcesses> top_disk{};
+    bool top_net_valid = false;  // 会话开了一轮以上
     int top_net_count = 0;
     std::array<ProcessEntry, kMaxTopProcesses> top_net{};
 };

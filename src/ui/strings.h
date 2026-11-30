@@ -127,6 +127,8 @@ struct Strings {
     // 存储面板
     const wchar_t* kStorageNotFound;
     const wchar_t* kDiskUnnamed;   // 没有卷的盘："磁盘 %u"
+    const wchar_t* kStorageUsed;   // 容量条切换开关：已用 / 剩余
+    const wchar_t* kStorageFree;
     const wchar_t* kStorageActive;  // 读取 / 写入两列沿用 kColumnRead / kColumnWrite
     const wchar_t* kStorageTemp;
     const wchar_t* kColumnRead;
@@ -353,6 +355,10 @@ struct Strings {
     const wchar_t* kSetNetUnitBits;
     const wchar_t* kSetNetUnitKilo;
     const wchar_t* kSetNetUnitMega;
+    // 浮窗页：存储容量条显示模式
+    const wchar_t* kSetStorageSpace;
+    const wchar_t* kSetStorageUsed;
+    const wchar_t* kSetStorageFree;
     // 高温通知（D-079）
     const wchar_t* kHotTitle;
     // “%s 已到 %s，超过高温阈值 %s”

@@ -12,9 +12,9 @@ The [basic and sensor intervals](../configuration.md#settings-reference) are con
 | --- | --- |
 | Basic rounds | CPU utilization, memory usage, disk and network rates, and enabled traffic totals |
 | Sensor rounds | CPU package power and temperatures, motherboard readings, and basic GPU readings. Some GPU events request an earlier refresh |
-| Flyout open | Detailed CPU and memory collection and optional vendor GPU metrics |
+| Flyout open | Detailed CPU, memory, and per-process disk collection, plus optional vendor GPU metrics |
 | GPU panel visible | Per-process GPU data |
-| Storage or Network panel visible | [ETW process I/O](etw.md) |
+| Network panel visible | [ETW process I/O](etw.md) |
 | Network panel visible and latency enabled | [Network latency](network.md) |
 
 Opening the flyout or switching to GPU starts a baseline round immediately and schedules a delta round 250 ms later. Active clocks and per-process rates use those differences. Optional vendor DLLs load after the fast round, and the sampler can defer that load further during ETW startup. The sampler then returns to the normal cadence. Closing the flyout releases its on-demand collectors.

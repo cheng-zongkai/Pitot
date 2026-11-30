@@ -8,12 +8,13 @@
 
 #include "common/log.h"
 #include "common/unique_handle.h"
+#include "sampler/clock.h"
 #include "sampler/nt_system.h"
 
 namespace pitot::sampler {
 namespace {
 
-constexpr ULONG kInitialBuffer = 512 * 1024;
+constexpr ULONG kInitialBuffer = 1024 * 1024;
 constexpr ULONG kBufferGranularity = 64 * 1024;
 constexpr size_t kReserveProcesses = 1024;
 constexpr wchar_t kMemoryCompression[] = L"Memory Compression";
@@ -61,7 +62,7 @@ void DetailSampler::Reset() {
     std::unordered_map<std::wstring, uint32_t>().swap(app_index_);
     std::vector<ProcessApp>().swap(process_apps_);
     std::vector<ProcessApp>().swap(next_process_apps_);
-    last_tick_ = 0;
+    last_qpc_ = 0;
 }
 
 void DetailSampler::FreeBuffer() {
@@ -69,10 +70,11 @@ void DetailSampler::FreeBuffer() {
         VirtualFree(buffer_, 0, MEM_RELEASE);
         buffer_ = nullptr;
         buffer_size_ = 0;
+        buffer_valid_ = 0;
     }
 }
 
-void DetailSampler::Sample(ULONGLONG now, std::optional<double> cpu_total, int top_n, bool english, Snapshot& s) {
+void DetailSampler::Sample(std::optional<double> cpu_total, int top_n, bool english, Snapshot& s) {
     s.detail = true;
     if (english != english_names_) {
         // 界面语言变了，友好名称按新语言重新取
@@ -91,7 +93,7 @@ void DetailSampler::Sample(ULONGLONG now, std::optional<double> cpu_total, int t
     }
     SampleSwap(s);
     SampleMemoryLists(s);
-    SampleProcesses(now, cpu_total, top_n, s);
+    SampleProcesses(cpu_total, top_n, s);
 }
 
 void DetailSampler::SampleSwap(Snapshot& s) {
@@ -140,15 +142,25 @@ bool DetailSampler::QueryProcesses() {
             buffer_ = VirtualAlloc(nullptr, buffer_size_, MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE);
             if (!buffer_) {
                 buffer_size_ = 0;
+                buffer_valid_ = 0;
                 return false;
             }
         }
         ULONG needed = 0;
-        const NTSTATUS status = NtQuerySystemInformation(nt::kSystemProcessInformation, buffer_, buffer_size_, &needed);
+        const auto info_class =
+            extended_processes_ ? nt::kSystemExtendedProcessInformation : nt::kSystemProcessInformation;
+        const NTSTATUS status = NtQuerySystemInformation(info_class, buffer_, buffer_size_, &needed);
         if (status == nt::kStatusSuccess) {
+            buffer_valid_ = needed > 0 && needed <= buffer_size_ ? needed : buffer_size_;
             return true;
         }
         if (status != nt::kStatusInfoLengthMismatch) {
+            if (extended_processes_) {
+                log::Write(L"detail: extended process snapshot unavailable 0x%08lX, falling back",
+                           static_cast<unsigned long>(status));
+                extended_processes_ = false;
+                continue;
+            }
             log::Write(L"detail: process snapshot failed 0x%08lX", static_cast<unsigned long>(status));
             return false;
         }
@@ -159,10 +171,11 @@ bool DetailSampler::QueryProcesses() {
     return false;
 }
 
-void DetailSampler::SampleProcesses(ULONGLONG now, std::optional<double> cpu_total, int top_n, Snapshot& s) {
+void DetailSampler::SampleProcesses(std::optional<double> cpu_total, int top_n, Snapshot& s) {
     if (!QueryProcesses()) {
         return;
     }
+    const int64_t qpc_now = Qpc();
     if (records_.capacity() == 0) {
         records_.reserve(kReserveProcesses);
         stats_.Reserve(kReserveProcesses);
@@ -181,6 +194,16 @@ void DetailSampler::SampleProcesses(ULONGLONG now, std::optional<double> cpu_tot
         r.private_bytes = static_cast<uint64_t>(p->WorkingSetPrivateSize.QuadPart);
         const wchar_t* name = p->ImageName.Buffer;
         const size_t name_length = name ? p->ImageName.Length / sizeof(wchar_t) : 0;
+        if (extended_processes_) {
+            const size_t entry_bytes =
+                p->NextEntryOffset != 0 ? p->NextEntryOffset : (buffer_valid_ > offset ? buffer_valid_ - offset : 0);
+            nt::ProcessDiskCounters disk{};
+            if (nt::ReadDiskCounters(p, entry_bytes, p->NumberOfThreads, name, disk)) {
+                r.disk_read_bytes = disk.bytes_read;
+                r.disk_write_bytes = disk.bytes_written;
+                r.disk_valid = true;
+            }
+        }
         if (r.pid == 0 || name_length == 0) {
             r.group = kHiddenGroup;  // 空闲进程
         } else if (EqualsIgnoreCase(name, name_length, kMemoryCompression)) {
@@ -208,11 +231,13 @@ void DetailSampler::SampleProcesses(ULONGLONG now, std::optional<double> cpu_tot
               [](const ProcessApp& a, const ProcessApp& b) { return a.pid < b.pid; });
     process_apps_.swap(next_process_apps_);
 
-    const double capacity = last_tick_ ? static_cast<double>(now - last_tick_) * 10000.0 * cpu_count_ : 0.0;
-    last_tick_ = now;
-    stats_.Update(records_, cpu_total, capacity, top_n, s);
+    const double elapsed = last_qpc_ ? QpcSeconds(qpc_now - last_qpc_) : 0.0;
+    last_qpc_ = qpc_now;
+    const double capacity = elapsed > 0.0 ? elapsed * 1e7 * cpu_count_ : 0.0;
+    stats_.Update(records_, cpu_total, capacity, elapsed, top_n, s);
     FillNames(s.top_memory, s.top_memory_count);
     FillNames(s.top_cpu, s.top_cpu_count);
+    FillNames(s.top_disk, s.top_disk_count);
 }
 
 void DetailSampler::SampleGpu(std::vector<GpuProcessUsage>& usage, bool valid, int top_n, Snapshot& s) {
@@ -226,16 +251,9 @@ void DetailSampler::SampleGpu(std::vector<GpuProcessUsage>& usage, bool valid, i
     FillNames(s.top_gpu, s.top_gpu_count);
 }
 
-void DetailSampler::SampleIo(std::vector<IoProcessUsage>& disk, std::vector<IoProcessUsage>& net, int top_n,
-                             Snapshot& s) {
-    io_groups_.Reserve(std::max(disk.capacity(), net.capacity()));
+void DetailSampler::SampleNet(std::vector<IoProcessUsage>& net, int top_n, Snapshot& s) {
+    io_groups_.Reserve(net.capacity());
     size_t cursor = 0;
-    for (IoProcessUsage& u : disk) {
-        u.app = AppOfPid(u.pid, cursor);
-    }
-    s.top_disk_count = io_groups_.Build(disk, top_n, s.top_disk);
-    FillNames(s.top_disk, s.top_disk_count);
-    cursor = 0;
     for (IoProcessUsage& u : net) {
         u.app = AppOfPid(u.pid, cursor);
     }

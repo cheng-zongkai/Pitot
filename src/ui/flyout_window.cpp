@@ -1502,30 +1502,61 @@ float FlyoutWindow::DrawDiskPanel(float x, float y, float w) {
 
     Card(Rect(x, y, x + w, card_bottom));
     if (total) {
+        const bool show_free = config_.flyout.storage_free;
         const sampler::StorageCapacity& shown = hovered >= 0 ? *capacity[static_cast<size_t>(hovered)] : *total;
         float cy = y + kCardPadY;
-        // “1.1 TB / 2.7 TB”：已用是主角，总量紧跟其后用次要色（和内存面板顶部一致）
-        wchar_t used[24];
+        // 右侧分段开关：在“已用”和“剩余”之间切换，和设置页同一项
+        const wchar_t* mode_labels[2] = {Str().kStorageUsed, Str().kStorageFree};
+        const float seg_w =
+            std::max(TextWidth(mode_labels[0], 11.5f, true), TextWidth(mode_labels[1], 11.5f, true)) + 16.0f;
+        constexpr float kTogglePad = 2.0f;
+        constexpr float kToggleH = 22.0f;
+        const float toggle_w = seg_w * 2.0f + kTogglePad * 2.0f;
+        const D2D1_RECT_F toggle_rect = Rect(right - toggle_w, cy - 1.0f, right, cy - 1.0f + kToggleH);
+        Fill(toggle_rect, theme_.track, 4.0f);
+        Outline(toggle_rect, theme_.card_stroke, 4.0f);
+        for (int s = 0; s < 2; ++s) {
+            const float sx = toggle_rect.left + kTogglePad + static_cast<float>(s) * seg_w;
+            const D2D1_RECT_F seg = Rect(sx, toggle_rect.top + kTogglePad, sx + seg_w, toggle_rect.bottom - kTogglePad);
+            const bool active = (s == 1) == show_free;
+            const bool seg_hover = AddPanelHit(seg, HitKind::StorageSpace, s) && hovered_ == hit_count_ - 1;
+            if (active) {
+                Fill(seg, theme_.sel_bg, 3.0f);
+                Outline(seg, theme_.sel_border, 3.0f);
+            } else if (seg_hover) {
+                Fill(seg, theme_.hover, 3.0f);
+            }
+            Text(mode_labels[s], 11.5f, active, seg, active ? theme_.text : theme_.text2, DWRITE_TEXT_ALIGNMENT_CENTER);
+        }
+
+        // “1.1 TB / 2.7 TB”：当前模式对应的数值（已用或剩余）是主角，总量紧跟其后用次要色（和内存面板顶部一致）
+        const uint64_t primary_bytes = show_free ? shown.free_bytes() : shown.used_bytes;
+        wchar_t primary[24];
         wchar_t total_text[24];
-        FormatBytes(static_cast<double>(shown.used_bytes), used);
+        FormatBytes(static_cast<double>(primary_bytes), primary);
         FormatBytes(static_cast<double>(shown.total_bytes), total_text);
         wchar_t of_total[32];
         _snwprintf_s(of_total, _TRUNCATE, L" / %s", total_text);
-        const float used_w = TextWidth(used, 14.0f, true);
-        Text(used, 14.0f, true, Rect(ix, cy, ix + used_w + 1, cy + 20), theme_.text);
-        Text(of_total, 14.0f, false, Rect(ix + used_w, cy, right, cy + 20), theme_.text3);
+        const float text_right = toggle_rect.left - 8.0f;
+        const float primary_w = TextWidth(primary, 14.0f, true);
+        Text(primary, 14.0f, true, Rect(ix, cy, std::min(ix + primary_w + 1, text_right), cy + 20), theme_.text);
+        if (ix + primary_w < text_right) {
+            Text(of_total, 14.0f, false, Rect(ix + primary_w, cy, text_right, cy + 20), theme_.text3,
+                 DWRITE_TEXT_ALIGNMENT_LEADING, true);
+        }
         cy += 28;
         const D2D1_RECT_F bar = Rect(ix, cy, right, cy + 8);
         if (hovered >= 0) {
-            Meter(bar, static_cast<double>(shown.used_bytes) / static_cast<double>(shown.total_bytes), theme_.accent);
+            Meter(bar, static_cast<double>(primary_bytes) / static_cast<double>(shown.total_bytes), theme_.accent);
         } else {
             std::array<float, sampler::kMaxDisks> fractions{};
             std::array<D2D1_COLOR_F, sampler::kMaxDisks> segment_colors{};
             int segments = 0;
             for (int i = 0; i < st.count; ++i) {
                 if (const auto& c = capacity[static_cast<size_t>(i)]) {
+                    const uint64_t disk_bytes = show_free ? c->free_bytes() : c->used_bytes;
                     fractions[static_cast<size_t>(segments)] =
-                        static_cast<float>(static_cast<double>(c->used_bytes) / static_cast<double>(total->total_bytes));
+                        static_cast<float>(static_cast<double>(disk_bytes) / static_cast<double>(total->total_bytes));
                     segment_colors[static_cast<size_t>(segments)] = colors[static_cast<size_t>(i)];
                     ++segments;
                 }
@@ -1604,10 +1635,13 @@ float FlyoutWindow::DrawDiskPanel(float x, float y, float w) {
             cx += col_w[c];
         }
     }
-    return IoProcesses(x, card_bottom + kSectionGap, w, true);
+    y = SectionTitle(x, card_bottom + kSectionGap, w, Str().kTopProcesses);
+    return TopProcesses(x, y, w, snapshot_.top_disk.data(), snapshot_.top_disk_count, snapshot_.top_disk_valid,
+                        ProcessValue::ReadWrite, Str().kIoNoDiskActivity);
 }
-float FlyoutWindow::IoProcesses(float x, float y, float w, bool disk) {
-    y = SectionTitle(x, y, w, disk ? Str().kTopProcesses : Str().kNetProcesses);
+
+float FlyoutWindow::NetProcesses(float x, float y, float w) {
+    y = SectionTitle(x, y, w, Str().kNetProcesses);
     switch (snapshot_.etw_state) {
     case sampler::EtwState::NoAccess:
         return Notice(x, y, w, Str().kEtwNoAccess);
@@ -1618,11 +1652,7 @@ float FlyoutWindow::IoProcesses(float x, float y, float w, bool disk) {
     default:
         break;
     }
-    if (disk) {
-        return TopProcesses(x, y, w, snapshot_.top_disk.data(), snapshot_.top_disk_count, snapshot_.top_io_valid,
-                            ProcessValue::ReadWrite, Str().kIoNoDiskActivity);
-    }
-    return TopProcesses(x, y, w, snapshot_.top_net.data(), snapshot_.top_net_count, snapshot_.top_io_valid,
+    return TopProcesses(x, y, w, snapshot_.top_net.data(), snapshot_.top_net_count, snapshot_.top_net_valid,
                         ProcessValue::DownUp, Str().kIoNoNetActivity);
 }
 
@@ -1736,7 +1766,7 @@ float FlyoutWindow::DrawNetworkPanel(float x, float y, float w) {
     }
     y += card_h + kSectionGap;
     // 进程列表含所有网卡（不含回环）。速率和卡片是同一轮采样（D-060）
-    return IoProcesses(x, y, w, false);
+    return NetProcesses(x, y, w);
 }
 
 void FlyoutWindow::DrawAdapterMenu() {
@@ -2268,6 +2298,15 @@ void FlyoutWindow::OnClick(const Hit& hit) {
         hovered_ = -1;
         Render();
         break;
+    case HitKind::StorageSpace: {
+        const bool show_free = hit.index != 0;
+        if (config_.flyout.storage_free != show_free) {
+            config_.flyout.storage_free = show_free;
+            SendMessageW(notify_, msg::kStorageSpaceMode, show_free ? 1 : 0, 0);
+            Render();
+        }
+        break;
+    }
     default:
         break;
     }

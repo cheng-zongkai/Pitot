@@ -229,7 +229,8 @@ void FillDemoMetrics(Snapshot& s, double t, bool english) {
     s.commit_limit_bytes = static_cast<uint64_t>(static_cast<double>(s.memory_total_bytes) * 1.55);
     s.compressed_bytes = 190 * kMiB;
     s.etw_state = EtwState::Ok;
-    s.top_io_valid = true;
+    s.top_disk_valid = true;
+    s.top_net_valid = true;
 }
 
 void DemoProcesses::Init(IconStore& icons) {

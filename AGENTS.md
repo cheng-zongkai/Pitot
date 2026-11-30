@@ -71,7 +71,7 @@ Defined solely in `src/common/names.h`; reference constants everywhere instead o
 
 ## Architecture & coding conventions
 
-- **Three threads (D-006)**: UI thread never blocks or calls hardware/slow APIs (strip is a child of `Shell_TrayWnd` with joined input queue, D-013); sampling thread publishes via lock-free triple buffer + `PostMessage`; ETW consumer runs only while Storage/Network panel is open. On-demand collectors run only while the flyout is open.
+- **Three threads (D-006)**: UI thread never blocks or calls hardware/slow APIs (strip is a child of `Shell_TrayWnd` with joined input queue, D-013); sampling thread publishes via lock-free triple buffer + `PostMessage`; ETW consumer runs only while Network panel is open. On-demand collectors run only while the flyout is open.
 - **Compiler & encoding**: `/std:c++20 /W4 /WX /permissive- /utf-8`, x64, Unicode (`W` APIs). UTF-8 LF source files. Identifiers, commits, and docs in English; **code comments in Simplified Chinese** explaining *why* only.
 - **ASCII-only files**: `scripts/*.ps1`, `.rc`, and `src/app/resource.h` must remain ASCII-only (`docs/gotchas.md`).
 - **RAII & error handling**: wrap handles/COM/D2D in RAII (`unique_handle`, `ComPtr`). Never let exceptions cross `WndProc`, thread entries, or C/ETW callbacks.

@@ -25,12 +25,12 @@ public:
     // 打开读内存页面列表需要的特权（管理员令牌里有，但默认是禁用的）
     void Init();
     // english 为真时进程友好名称取文件自带的中性（英文）版本，否则取系统显示语言的本地化版本
-    void Sample(ULONGLONG now, std::optional<double> cpu_total, int top_n, bool english, Snapshot& s);
+    void Sample(std::optional<double> cpu_total, int top_n, bool english, Snapshot& s);
     // GPU 进程列表：usage 来自 GpuProcessSampler（按 pid 排好），在 Sample 之后调用，借用同一轮的进程 → 程序映射。
     // valid 为假表示利用率还没有（第一轮）
     void SampleGpu(std::vector<GpuProcessUsage>& usage, bool valid, int top_n, Snapshot& s);
-    // 磁盘 / 网络进程列表（ETW，D-037），同样在 Sample 之后调用。两组 usage 都按 pid 排好
-    void SampleIo(std::vector<IoProcessUsage>& disk, std::vector<IoProcessUsage>& net, int top_n, Snapshot& s);
+    // 网络进程列表（ETW，D-007、D-092），同样在 Sample 之后调用。net 按 pid 排好
+    void SampleNet(std::vector<IoProcessUsage>& net, int top_n, Snapshot& s);
     void Reset();
 
 private:
@@ -53,7 +53,7 @@ private:
     bool QueryProcesses();
     // 按 pid 归并找程序编号：pids 递增调用，cursor 从 0 开始。进程快照里没有的（刚退出）返回 kHiddenGroup
     uint32_t AppOfPid(uint32_t pid, size_t& cursor) const;
-    void SampleProcesses(ULONGLONG now, std::optional<double> cpu_total, int top_n, Snapshot& s);
+    void SampleProcesses(std::optional<double> cpu_total, int top_n, Snapshot& s);
     void SampleMemoryLists(Snapshot& s);
     void FreeBuffer();
     uint32_t AppFor(uint64_t pid, const wchar_t* image, size_t image_length);
@@ -64,6 +64,8 @@ private:
     IconStore& icons_;
     void* buffer_ = nullptr;
     ULONG buffer_size_ = 0;
+    ULONG buffer_valid_ = 0;
+    bool extended_processes_ = true;  // 使用 SystemExtendedProcessInformation(57) 取磁盘计数（D-092）
     std::vector<ProcessRecord> records_;
     ProcessStats stats_;
     GpuProcessGroups gpu_groups_;
@@ -72,7 +74,7 @@ private:
     std::unordered_map<std::wstring, uint32_t> app_index_;  // 小写路径（或 "name:" + 小写映像名）→ 程序编号
     std::vector<ProcessApp> process_apps_;
     std::vector<ProcessApp> next_process_apps_;
-    ULONGLONG last_tick_ = 0;
+    int64_t last_qpc_ = 0;
     DWORD cpu_count_ = 1;
     bool english_names_ = false;
     bool lists_denied_ = false;  // 没有权限就不再每轮重试

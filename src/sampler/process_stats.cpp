@@ -32,16 +32,25 @@ void ProcessStats::Reserve(size_t processes) {
     deltas_.reserve(processes);
     order_.reserve(processes);
     groups_.reserve(processes);
+    disk_held_.reserve(processes);
+    next_disk_held_.reserve(processes);
+    disk_usage_.reserve(processes);
+    disk_groups_.Reserve(processes);
 }
 
 void ProcessStats::Reset() {
     primed_ = false;
+    disk_clock_ = 0;
     // 用交换释放容量，clear 不会还内存
     std::vector<Prev>().swap(prev_);
     std::vector<Prev>().swap(next_);
     std::vector<int64_t>().swap(deltas_);
     std::vector<uint32_t>().swap(order_);
     std::vector<Group>().swap(groups_);
+    std::vector<DiskHeld>().swap(disk_held_);
+    std::vector<DiskHeld>().swap(next_disk_held_);
+    std::vector<IoProcessUsage>().swap(disk_usage_);
+    disk_groups_.Reset();
 }
 
 double ProcessStats::ToPercent(int64_t delta) const {
@@ -55,34 +64,79 @@ double ProcessStats::ToPercent(int64_t delta) const {
 }
 
 void ProcessStats::Update(std::span<ProcessRecord> records, std::optional<double> cpu_total, double capacity_100ns,
-                          int top_n, Snapshot& out) {
+                          double elapsed_seconds, int top_n, Snapshot& out) {
     top_n = std::clamp(top_n, 0, kMaxTopProcesses);
     std::sort(records.begin(), records.end(),
               [](const ProcessRecord& a, const ProcessRecord& b) { return a.pid < b.pid; });
 
-    // 1. 和上一轮按 pid 归并，算每个进程本轮用掉的 CPU 时间
+    // 1. 和上一轮按 pid 归并，算每个进程本轮用掉的 CPU 时间与磁盘读写字节
     deltas_.assign(records.size(), 0);
+    disk_usage_.clear();
+    next_disk_held_.clear();
     busy_ = 0;
+    bool any_disk_valid = false;
+    const bool compute_disk = primed_ && elapsed_seconds > 0.0;
+    if (compute_disk) {
+        disk_clock_ += elapsed_seconds;
+    }
     if (primed_) {
         size_t j = 0;
+        size_t h = 0;
         for (size_t i = 0; i < records.size(); ++i) {
             const ProcessRecord& r = records[i];
             while (j < prev_.size() && prev_[j].pid < r.pid) {
                 ++j;
             }
+            const bool same_prev = j < prev_.size() && prev_[j].pid == r.pid && prev_[j].create_time == r.create_time;
             int64_t delta = r.cpu_time;
-            if (j < prev_.size() && prev_[j].pid == r.pid && prev_[j].create_time == r.create_time) {
+            if (same_prev) {
                 delta = std::max<int64_t>(0, r.cpu_time - prev_[j].cpu_time);
             }
             deltas_[i] = delta;
             if (r.pid != 0) {
                 busy_ += delta;
             }
+            if (!compute_disk || !r.disk_valid) {
+                continue;
+            }
+            any_disk_valid = true;
+            if (r.pid == 0 || r.group == kHiddenGroup) {
+                continue;
+            }
+            uint64_t read_delta = 0;
+            uint64_t write_delta = 0;
+            if (same_prev) {
+                if (prev_[j].disk_valid) {
+                    read_delta = r.disk_read_bytes >= prev_[j].disk_read ? r.disk_read_bytes - prev_[j].disk_read : 0;
+                    write_delta =
+                        r.disk_write_bytes >= prev_[j].disk_write ? r.disk_write_bytes - prev_[j].disk_write : 0;
+                }
+            } else {
+                // 本轮新创建（或 pid 被复用）的进程，自创建以来的累计字节全算在本轮
+                read_delta = r.disk_read_bytes;
+                write_delta = r.disk_write_bytes;
+            }
+            while (h < disk_held_.size() && disk_held_[h].pid < r.pid) {
+                ++h;
+            }
+            const bool same_held =
+                h < disk_held_.size() && disk_held_[h].pid == r.pid && disk_held_[h].create_time == r.create_time;
+            if (read_delta + write_delta > 0) {
+                disk_usage_.push_back({static_cast<uint32_t>(r.pid), static_cast<double>(read_delta) / elapsed_seconds,
+                                       static_cast<double>(write_delta) / elapsed_seconds, r.group});
+                next_disk_held_.push_back({r.pid, r.create_time, disk_clock_});
+            } else if (same_held && disk_clock_ - disk_held_[h].last_seen <= kDiskHoldSeconds) {
+                disk_usage_.push_back({static_cast<uint32_t>(r.pid), 0.0, 0.0, r.group});
+                next_disk_held_.push_back(disk_held_[h]);
+            }
+        }
+        if (compute_disk) {
+            disk_held_.swap(next_disk_held_);
         }
     }
     next_.clear();
     for (const ProcessRecord& r : records) {
-        next_.push_back({r.pid, r.create_time, r.cpu_time});
+        next_.push_back({r.pid, r.create_time, r.cpu_time, r.disk_read_bytes, r.disk_write_bytes, r.disk_valid});
     }
     prev_.swap(next_);
     const bool have_cpu = primed_;
@@ -144,6 +198,9 @@ void ProcessStats::Update(std::span<ProcessRecord> records, std::optional<double
         }
         FillList(records, true, static_cast<int>(n), out.top_cpu);
     }
+
+    out.top_disk_valid = compute_disk && any_disk_valid;
+    out.top_disk_count = out.top_disk_valid ? disk_groups_.Build(disk_usage_, top_n, out.top_disk) : 0;
     out.top_valid = true;
 }
 
@@ -248,67 +305,52 @@ int GpuProcessGroups::Build(std::span<const GpuProcessUsage> usage, int top_n,
 }
 
 void IoWindow::Reserve(size_t processes) {
-    for (Kind* kind : {&disk_, &net_}) {
-        kind->held.reserve(processes);
-        kind->scratch.reserve(processes);
-    }
+    held_.reserve(processes);
+    scratch_.reserve(processes);
 }
 
 void IoWindow::Reset() {
     // 用交换释放容量，clear 不会还内存
-    for (Kind* kind : {&disk_, &net_}) {
-        std::vector<Held>().swap(kind->held);
-        std::vector<Held>().swap(kind->scratch);
-    }
+    std::vector<Held>().swap(held_);
+    std::vector<Held>().swap(scratch_);
     clock_ = 0;
 }
 
-template <typename Fields>
-void IoWindow::Merge(Kind& kind, std::span<const etw::IoSample> current, double seconds, Fields fields,
-                     std::vector<IoProcessUsage>& out) {
-    kind.scratch.clear();
-    const std::vector<Held>& held = kind.held;
-    size_t j = 0;
-    // 这一轮没有新数据的老进程：没过期就留一行，速率 0
-    auto keep_old = [&](const Held& h) {
-        if (clock_ - h.last_seen <= kHoldSeconds) {
-            out.push_back({h.pid, 0, 0});
-            kind.scratch.push_back(h);
-        }
-    };
-    // held 和 current 都按 pid 排好，归并一遍，输出也按 pid 排好
-    for (const etw::IoSample& sample : current) {
-        const auto [a, b] = fields(sample.bytes);
-        if (a + b == 0) {
-            continue;
-        }
-        while (j < held.size() && held[j].pid < sample.pid) {
-            keep_old(held[j++]);
-        }
-        if (j < held.size() && held[j].pid == sample.pid) {
-            ++j;
-        }
-        out.push_back({sample.pid, static_cast<double>(a) / seconds, static_cast<double>(b) / seconds});
-        kind.scratch.push_back({sample.pid, clock_});
-    }
-    while (j < held.size()) {
-        keep_old(held[j++]);
-    }
-    kind.held.swap(kind.scratch);
-}
-
-void IoWindow::Update(std::span<const etw::IoSample> current, double seconds, std::vector<IoProcessUsage>& disk,
-                      std::vector<IoProcessUsage>& net) {
-    disk.clear();
+void IoWindow::Update(std::span<const etw::IoSample> current, double seconds, std::vector<IoProcessUsage>& net) {
     net.clear();
     if (seconds <= 0) {
         return;
     }
     clock_ += seconds;
-    Merge(disk_, current, seconds,
-          [](const etw::IoCounters& c) { return std::pair<uint64_t, uint64_t>{c.disk_read, c.disk_write}; }, disk);
-    Merge(net_, current, seconds,
-          [](const etw::IoCounters& c) { return std::pair<uint64_t, uint64_t>{c.net_receive, c.net_send}; }, net);
+    scratch_.clear();
+    size_t j = 0;
+    // 这一轮没有新数据的老进程：没过期就留一行，速率 0
+    auto keep_old = [&](const Held& h) {
+        if (clock_ - h.last_seen <= kHoldSeconds) {
+            net.push_back({h.pid, 0, 0});
+            scratch_.push_back(h);
+        }
+    };
+    // held_ 和 current 都按 pid 排好，归并一遍，输出也按 pid 排好
+    for (const etw::IoSample& sample : current) {
+        const uint64_t a = sample.bytes.net_receive;
+        const uint64_t b = sample.bytes.net_send;
+        if (a + b == 0) {
+            continue;
+        }
+        while (j < held_.size() && held_[j].pid < sample.pid) {
+            keep_old(held_[j++]);
+        }
+        if (j < held_.size() && held_[j].pid == sample.pid) {
+            ++j;
+        }
+        net.push_back({sample.pid, static_cast<double>(a) / seconds, static_cast<double>(b) / seconds});
+        scratch_.push_back({sample.pid, clock_});
+    }
+    while (j < held_.size()) {
+        keep_old(held_[j++]);
+    }
+    held_.swap(scratch_);
 }
 
 void IoProcessGroups::Reserve(size_t processes) {

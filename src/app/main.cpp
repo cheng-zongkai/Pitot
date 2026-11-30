@@ -437,6 +437,12 @@ LRESULT CALLBACK MainWndProc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam) 
     case pitot::msg::kSelectAdapter:
         SelectAdapter(reinterpret_cast<const GUID*>(lparam));
         return 0;
+    case pitot::msg::kStorageSpaceMode:
+        if (g_app.config_file[0] &&
+            !pitot::config::WriteValue(g_app.config_file, L"flyout", L"storage_space", wparam != 0 ? L"free" : L"used")) {
+            pitot::log::Write(L"config: cannot save storage_space mode");
+        }
+        return 0;
     case WM_SETTINGCHANGE:
         // 深浅色切换时 lParam 是 "ImmersiveColorSet"
         if (lparam && wcscmp(reinterpret_cast<const wchar_t*>(lparam), L"ImmersiveColorSet") == 0) {

@@ -1,10 +1,10 @@
 # Progress
 
-Last updated: 2026-11-25
+Last updated: 2026-11-30
 
 ## Status
 
-All eight milestones (M1–M8) are accepted and verified on the primary machine. Debug and Release compile with zero warnings, and all 162 unit tests pass. See the [measurement baseline](hardware.md#measurement-baseline) for the test machine.
+All eight milestones (M1–M8) are accepted and verified on the primary machine. Debug and Release compile with zero warnings, and all 165 unit tests pass. See the [measurement baseline](hardware.md#measurement-baseline) for the test machine.
 
 | Milestone | Status | Scope and verification |
 | --- | --- | --- |
@@ -13,7 +13,7 @@ All eight milestones (M1–M8) are accepted and verified on the primary machine.
 | M3 Processes and [memory](subsystems/memory.md) | Accepted | Grouped CPU and memory process lists, memory page lists, and SMBIOS speed. Matches Task Manager and RAMMap |
 | M4 [PawnIO](subsystems/pawnio.md) | Accepted | AMD Zen MSR/SMN readings, `NCT6687D` temperatures and fans, and FanControl coexistence. Verified on the primary machine |
 | M5 [GPU](subsystems/gpu.md) and [storage](subsystems/storage.md) | Accepted | D3DKMT, vendor metrics, GPU processes, disk rates, and NVMe temperature. Verified on RX 9060 XT (ADLX) and NVMe. The NVIDIA path still needs hardware validation |
-| M6 [ETW process statistics](subsystems/etw.md) | Accepted | Private logger, shared buffer, and QPC boundary splitting for Storage and Network |
+| M6 [ETW process statistics](subsystems/etw.md) | Accepted | Private logger, shared buffer, and QPC boundary splitting for Network (Storage per-process disk counters moved to `SystemExtendedProcessInformation` in [D-092](decisions/D-092.md)) |
 | M7 [Network](subsystems/network.md) and [Settings](subsystems/settings.md) | Accepted | Adapter selection, latency, traffic totals, separate Settings process, strip items, styles B/C, aliases, °F, multi-monitor, page undo, spacing, log access, and Start at logon restore verified on the primary machine |
 | M8 Polish and release | Accepted | Autostart, single instance, crash dumps, high-temperature notification, 1-hour idle resource check, and responsiveness during Explorer stalls verified on the primary machine |
 
@@ -27,10 +27,11 @@ These checks need matching hardware or a clean Windows installation. Search [exi
 - **[Other motherboard Super I/O chips](subsystems/board-sensors.md):** Nuvoton NCT6779D–NCT6799D (including BIOS I/O unlock), ITE IT86xx/IT87xx (dual-chip), and Fintek F718xx.
 - **[PawnIO interactive installer](subsystems/pawnio.md#missing-driver):** Clean Windows 11 machine without PawnIO.
 - **[Windows installer](decisions/D-091.md):** The compile and the Chinese wizard's first page were checked. Test install, upgrade over a running Pitot (clean close via `WM_CLOSE`), removal of a stale `PitotAdlx.dll`, and uninstall (autostart task removal, user data kept).
+- **[Per-process disk activity](subsystems/storage.md):** Compare live read and write rates with Task Manager, including buffered writes, and check that Storage works independently of the Network ETW session.
 - **[Flyout opening time on other Win11 PCs](subsystems/flyout.md#verification):** Collect phase timing logs on machines that previously exhibited ~1 s open stalls.
 
 ## Release
 
 `0.1.1` (2026-11-25) is the first published release. The earlier `0.1.0` tag still exists, but its release was removed before publication. The [release workflow](environment.md#releasing) publishes an unsigned installer and portable zip ([D-091](decisions/D-091.md)). `scripts/repack-adlx.ps1` packs the locally built `PitotAdlx.dll` and `PitotAdlx-EULA.txt` into both ([D-033](decisions/D-033.md)).
 
-Before the next release, obtain a trusted code-signing certificate, [sign the binaries](environment.md#signing-release-binaries) and installer, and have the end-user agreement reviewed.
+Code signing for the [binaries](environment.md#signing-release-binaries) and installer, and review of the end-user agreement, are pending.

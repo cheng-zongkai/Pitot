@@ -57,7 +57,7 @@ public:
     void SetIconStore(const sampler::IconStore* icons) { icons_ = icons; }
 
 private:
-    enum class HitKind { None, Tile, Theme, Pin, Settings, TaskManager, ProcessRow, AdapterButton, DiskRow };
+    enum class HitKind { None, Tile, Theme, Pin, Settings, TaskManager, ProcessRow, AdapterButton, DiskRow, StorageSpace };
     struct Hit {
         D2D1_RECT_F rect{};
         HitKind kind = HitKind::None;
@@ -133,7 +133,7 @@ private:
     // 锁住的行：从新榜单里取同一程序（和同一 PID）的数值，顺序不动
     static void RefreshHeldEntry(sampler::ProcessEntry& held, const sampler::ProcessEntry* latest, int count);
     // 存储 / 网络面板底部的进程列表（ETW），会话不可用时显示原因
-    float IoProcesses(float x, float y, float w, bool disk);
+    float NetProcesses(float x, float y, float w);
     float DrawCoreGrid(float x, float y, float w);
     void DrawLoadRing(float cx, float cy, float diameter, float load);
     void DrawProcessIcon(int slot, uint32_t version, const D2D1_RECT_F& rect);

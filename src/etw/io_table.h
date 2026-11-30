@@ -129,10 +129,8 @@ private:
     int bits_ = 1;
 };
 
-// 一个进程在一段时间内的读写字节数
+// 一个进程在一段时间内的网络收发字节数
 struct IoCounters {
-    uint64_t disk_read = 0;
-    uint64_t disk_write = 0;
     uint64_t net_receive = 0;
     uint64_t net_send = 0;
 };
@@ -165,8 +163,6 @@ public:
         size_t lost = 0;
         next_.Drain([&](uint32_t key, const IoCounters& c) {
             if (IoCounters* d = current_.FindOrInsert(key)) {
-                d->disk_read += c.disk_read;
-                d->disk_write += c.disk_write;
                 d->net_receive += c.net_receive;
                 d->net_send += c.net_send;
             } else {

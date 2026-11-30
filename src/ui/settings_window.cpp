@@ -111,6 +111,7 @@ constexpr wchar_t kGlyphChart = 0xE9D2;
 constexpr wchar_t kGlyphCalendar = 0xE787;
 constexpr wchar_t kGlyphStopwatch = 0xE916;
 constexpr wchar_t kGlyphPin = 0xE707;
+constexpr wchar_t kGlyphStorage = 0xEDA2;
 constexpr wchar_t kGlyphCode = 0xE943;
 constexpr wchar_t kGlyphDocument = 0xE8A5;
 constexpr wchar_t kGlyphChevronDown = 0xE70D;
@@ -1837,6 +1838,10 @@ void SettingsWindow::BuildFlyout() {
             return it == std::end(kHistorySeconds) ? -1 : static_cast<int>(it - std::begin(kHistorySeconds));
         },
         [this](int i) { WriteInt(L"flyout", L"history", kHistorySeconds[i]); });
+    Combo(
+        kGlyphStorage, s.kSetStorageSpace, nullptr, {{s.kSetStorageUsed}, {s.kSetStorageFree}},
+        [this] { return config_.flyout.storage_free ? 1 : 0; },
+        [this](int i) { Write(L"flyout", L"storage_space", i == 1 ? L"free" : L"used"); });
 
     // 磁贴开关（D-072）：关掉的磁贴连同面板一起隐藏，最后一个关不掉
     Header(s.kSetSecTiles);

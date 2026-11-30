@@ -13,11 +13,8 @@
 namespace pitot::etw {
 namespace {
 
-// 线程表 2^14 = 16384 项（本机约 2300 个线程），进程表 2^10 = 1024 项（一秒内有读写的进程）
-constexpr int kThreadTableBits = 14;
+// 进程表 2^10 = 1024 项（一秒内有网络收发的进程）
 constexpr int kIoTableBits = 10;
-// 查不到进程的线程记成这个，不再反复 OpenThread
-constexpr uint32_t kUnknownPid = 0xFFFFFFFF;
 static_assert((size_t{1} << kIoTableBits) == KernelTrace::kMaxProcesses);
 
 // EVENT_TRACE_PROPERTIES 后面紧跟会话名
@@ -67,7 +64,7 @@ StartResult KernelTrace::Start() {
         // 共用一块缓冲区时每次 Flush 都交齐；本机 6.4 万次 / 秒磁盘读也不丢事件，CPU 比按处理器分时还低
         props.p.LogFileMode =
             EVENT_TRACE_REAL_TIME_MODE | EVENT_TRACE_SYSTEM_LOGGER_MODE | EVENT_TRACE_NO_PER_PROCESSOR_BUFFERING;
-        props.p.EnableFlags = EVENT_TRACE_FLAG_DISK_IO | EVENT_TRACE_FLAG_NETWORK_TCPIP | EVENT_TRACE_FLAG_THREAD;
+        props.p.EnableFlags = EVENT_TRACE_FLAG_NETWORK_TCPIP;
         props.p.BufferSize = 64;  // KB
         props.p.MinimumBuffers = 4;
         props.p.MaximumBuffers = 32;
@@ -90,14 +87,14 @@ StartResult KernelTrace::Start() {
     }
     session_.reset(handle);
 
-    if (!threads_.Init(kThreadTableBits) || !io_.Init(kIoTableBits)) {
+    if (!io_.Init(kIoTableBits)) {
         Stop();
         return StartResult::Failed;
     }
     dropped_ = 0;
     merge_lost_ = 0;
     buffers_.store(0, std::memory_order_relaxed);
-    activity_.store(0, std::memory_order_relaxed);
+    activity_.store(false, std::memory_order_relaxed);
 
     EVENT_TRACE_LOGFILEW logfile{};
     logfile.LoggerName = const_cast<wchar_t*>(names::kEtwSession);  // 只读
@@ -144,7 +141,6 @@ void KernelTrace::Stop() noexcept {
         log::Write(L"etw: session stopped %lu; events lost %lu, realtime buffers lost %lu, unattributed %llu", status,
                    props.p.EventsLost, props.p.RealTimeBuffersLost, dropped_ + merge_lost_);
     }
-    threads_.Release();
     AcquireSRWLockExclusive(&lock_);
     io_.Release();
     ReleaseSRWLockExclusive(&lock_);
@@ -167,75 +163,21 @@ void WINAPI KernelTrace::OnEvent(_EVENT_RECORD* record) {
     }
 }
 
-uint32_t KernelTrace::PidOfThread(uint32_t tid) noexcept {
-    if (const uint32_t* pid = threads_.Find(tid)) {
-        return *pid;
-    }
-    // 线程枚举还没处理到、或者错过了创建事件：直接问系统一次，结果（包括失败）记进表里
-    uint32_t pid = kUnknownPid;
-    unique_handle thread(OpenThread(THREAD_QUERY_LIMITED_INFORMATION, FALSE, tid));
-    if (thread) {
-        // 返回 0 表示失败（进程 0 只有空闲线程，不会发起 I/O）
-        if (const DWORD id = GetProcessIdOfThread(thread.get()); id != 0) {
-            pid = id;
-        }
-    }
-    if (uint32_t* slot = threads_.FindOrInsert(tid)) {
-        *slot = pid;
-    }
-    return pid;
-}
-
 void KernelTrace::Handle(const _EVENT_RECORD& record) noexcept {
     const EVENT_HEADER& h = record.EventHeader;
-    const ParsedEvent e = ParseEvent(h.ProviderId, h.EventDescriptor.Opcode, record.UserData, record.UserDataLength,
-                                     (h.Flags & EVENT_HEADER_FLAG_64_BIT_HEADER) != 0);
-    uint32_t pid = e.pid;
-    switch (e.kind) {
-    case EventKind::None:
-        return;
-    case EventKind::ThreadStart:
-        if (uint32_t* slot = threads_.FindOrInsert(e.tid)) {
-            *slot = e.pid;
-        }
-        return;
-    case EventKind::ThreadEnd:
-        threads_.Erase(e.tid);
-        return;
-    case EventKind::DiskRead:
-    case EventKind::DiskWrite:
-        pid = PidOfThread(e.tid);
-        break;
-    case EventKind::NetReceive:
-    case EventKind::NetSend:
-        break;
-    }
-    if (pid == kUnknownPid) {
-        ++dropped_;
+    const ParsedEvent e = ParseEvent(h.ProviderId, h.EventDescriptor.Opcode, record.UserData, record.UserDataLength);
+    if (e.kind == EventKind::None) {
         return;
     }
     AcquireSRWLockExclusive(&lock_);
-    if (IoCounters* c = io_.Slot(pid + 1, h.TimeStamp.QuadPart)) {
-        switch (e.kind) {
-        case EventKind::DiskRead:
-            c->disk_read += e.bytes;
-            break;
-        case EventKind::DiskWrite:
-            c->disk_write += e.bytes;
-            break;
-        case EventKind::NetReceive:
+    if (IoCounters* c = io_.Slot(e.pid + 1, h.TimeStamp.QuadPart)) {
+        if (e.kind == EventKind::NetReceive) {
             c->net_receive += e.bytes;
-            break;
-        default:
+        } else {
             c->net_send += e.bytes;
-            break;
         }
-        if (e.bytes > 0) {
-            const unsigned bit = e.kind == EventKind::DiskRead || e.kind == EventKind::DiskWrite ? 1u : 2u;
-            const unsigned seen = activity_.load(std::memory_order_relaxed);
-            if ((seen & bit) == 0) {
-                activity_.store(seen | bit, std::memory_order_relaxed);
-            }
+        if (e.bytes > 0 && !activity_.load(std::memory_order_relaxed)) {
+            activity_.store(true, std::memory_order_relaxed);
         }
     } else {
         ++dropped_;

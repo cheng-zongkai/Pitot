@@ -126,6 +126,8 @@ struct FlyoutConfig {
     uint8_t tiles = 0x3F;
     // 磁贴趋势线和任务栏条样式 B 的曲线覆盖多长时间，秒（D-076）
     int history_seconds = 60;
+    // 存储面板容量条显示剩余容量（true）还是已用容量（false）
+    bool storage_free = false;
 };
 inline constexpr int kMinHistorySeconds = 60;
 inline constexpr int kMaxHistorySeconds = 3600;

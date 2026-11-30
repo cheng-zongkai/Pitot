@@ -29,7 +29,7 @@ These records describe the rationale for lasting architectural, licensing, concu
 | [D-003](D-003.md) | Coexisting with FanControl via shared mutexes | Accepted | 2026-11-04 | Read-only rule lifted by D-085 |
 | [D-004](D-004.md) | PawnIO is called directly through DeviceIoControl | Accepted | 2026-11-04 | |
 | [D-006](D-006.md) | One process, three threads, lock-free triple-buffer snapshots | Accepted | 2026-11-04 | |
-| [D-007](D-007.md) | ETW uses a private system logger | Accepted | 2026-11-04 | Refined by D-063 |
+| [D-007](D-007.md) | ETW uses a private system logger | Accepted | 2026-11-04 | Refined by D-063, D-092 |
 | [D-013](D-013.md) | Taskbar strip attached as a child window of `Shell_TrayWnd` | Accepted | 2026-11-04 | |
 | [D-018](D-018.md) | Taskbar strip uses Direct2D software rendering | Accepted | 2026-11-04 | |
 | [D-024](D-024.md) | Flyout implementation: software D2D, factory release, timer animation | Accepted | 2026-11-04 | Backdrop fixed by D-049 |
@@ -42,6 +42,7 @@ These records describe the rationale for lasting architectural, licensing, concu
 | [D-084](D-084.md) | Intel CPU sensors through the PawnIO `IntelMSR` module | Accepted | 2026-11-11 | |
 | [D-085](D-085.md) | Common motherboard Super I/O chips and explicit write policy | Accepted | 2026-11-11 | Updates D-003 |
 | [D-091](D-091.md) | Windows installer built with Inno Setup | Accepted | 2026-11-16 | Packages D-033's DLL |
+| [D-092](D-092.md) | Per-process disk I/O uses `SystemExtendedProcessInformation` disk counters | Accepted | 2026-11-30 | Refines D-007 |
 
 ## Folded decisions
 

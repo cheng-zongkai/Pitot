@@ -40,6 +40,7 @@ Match Windows Task Manager / Resource Monitor pairs first, then standard hardwar
 | Swap 已用 | Swap used (current page file usage) | |
 | 速度 | Speed (memory, MT/s) | Task Manager |
 | 读取 / 写入 / 活动时间 | Read / Write / Active time | Task Manager |
+| 已用 / 剩余 | Used / Free (Storage capacity bar toggle) | Windows Explorer |
 | 温度 | Temp (Storage panel column) | |
 | 下载 / 上传 / 延迟 | Download / Upload / Latency | |
 | 今日 / 本月 | Today / This month (traffic) | |
