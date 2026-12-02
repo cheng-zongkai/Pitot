@@ -380,12 +380,22 @@ void Sampler::Run() noexcept {
                 trace.Cut(io_cut);
             }
             net.Sample(s);
-            storage.Sample(now, s.storage);
+            const bool storage_collected = storage.CollectCounters();
+            double detail_capture_ms = 0.0;
+            if (want_detail) {
+                const int64_t capture_begin = Qpc();
+                // 紧挨着 PDH 磁盘计数抓进程快照，避开重扫和测温耗时，对齐同一时间边界（D-093）
+                detail.CaptureProcesses();
+                if (detail_started) {
+                    detail_capture_ms = QpcSeconds(Qpc() - capture_begin) * 1000.0;
+                }
+            }
             bool etw_flushed = false;
             if (etw_steady) {
                 etw_mark = trace.buffers_delivered();
                 etw_flushed = trace.Flush();
             }
+            storage.FinishSample(now, storage_collected, s.storage);
             if (network.usage) {
                 AccountTraffic(*traffic, net, network.reset_day, want_detail, traffic_day, s);
             }
@@ -395,10 +405,12 @@ void Sampler::Run() noexcept {
             }
             if (want_detail) {
                 const int64_t detail_begin = Qpc();
-                detail.Sample(s.cpu_percent, process_rows_.load(), english_names_.load(), s);
+                const DiskTotals disk_totals{TotalDiskReadRate(s.storage), TotalDiskWriteRate(s.storage)};
+                detail.Sample(s.cpu_percent, disk_totals, process_rows_.load(), english_names_.load(), s);
                 if (detail_started) {
                     // 浮窗刚打开的这一轮要读进程名称和图标，耗时记一行，和浮窗的 open 日志对照（D-089）
-                    log::Write(L"sampler: first detail sample %.1f ms", QpcSeconds(Qpc() - detail_begin) * 1000.0);
+                    log::Write(L"sampler: first detail sample %.1f ms",
+                               detail_capture_ms + QpcSeconds(Qpc() - detail_begin) * 1000.0);
                 }
                 if (panel == kPanelDisk && s.top_disk_valid) {
                     if (++disk_rounds == 5) {

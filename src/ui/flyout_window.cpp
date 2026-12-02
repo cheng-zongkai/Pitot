@@ -1454,29 +1454,15 @@ float FlyoutWindow::DrawDiskPanel(float x, float y, float w) {
     if (st.count == 0) {
         return Notice(x, y, w, Str().kStorageNotFound);
     }
-    // 一张卡片：上面是所有盘合计的容量条（按盘分段），下面每块盘一行，四列固定宽度，数字变化时不左右跳
+    // 一张卡片：上面是所有盘合计的容量条，下面每块盘一行，四列固定宽度，数字变化时不左右跳
     constexpr float kRowHeight = 6 + 20 + 2 + 16 + 18 + 6;
-    constexpr float kSwatchIndent = 16.0f;
     const auto total = sampler::TotalStorageCapacity(st);
     std::array<std::optional<sampler::StorageCapacity>, sampler::kMaxDisks> capacity{};
-    int with_capacity = 0;
     bool any_temp = false;
     for (int i = 0; i < st.count; ++i) {
         const sampler::DiskReadings& d = st.disks[static_cast<size_t>(i)];
         capacity[static_cast<size_t>(i)] = sampler::DiskCapacity(d);
-        with_capacity += capacity[static_cast<size_t>(i)] ? 1 : 0;
         any_temp = any_temp || d.temperature.has_value();
-    }
-    // 各盘在分段条里的颜色：同一个强调色，透明度从 1 递减到 0.35，色块和条上的段一一对应
-    std::array<D2D1_COLOR_F, sampler::kMaxDisks> colors{};
-    for (int i = 0, k = 0; i < st.count; ++i) {
-        if (capacity[static_cast<size_t>(i)]) {
-            colors[static_cast<size_t>(i)] = theme_.accent;
-            if (with_capacity > 1) {
-                colors[static_cast<size_t>(i)].a *= 1.0f - 0.65f * static_cast<float>(k) / static_cast<float>(with_capacity - 1);
-            }
-            ++k;
-        }
     }
 
     const float ix = x + kCardPadX;
@@ -1546,30 +1532,12 @@ float FlyoutWindow::DrawDiskPanel(float x, float y, float w) {
         }
         cy += 28;
         const D2D1_RECT_F bar = Rect(ix, cy, right, cy + 8);
-        if (hovered >= 0) {
-            Meter(bar, static_cast<double>(primary_bytes) / static_cast<double>(shown.total_bytes), theme_.accent);
-        } else {
-            std::array<float, sampler::kMaxDisks> fractions{};
-            std::array<D2D1_COLOR_F, sampler::kMaxDisks> segment_colors{};
-            int segments = 0;
-            for (int i = 0; i < st.count; ++i) {
-                if (const auto& c = capacity[static_cast<size_t>(i)]) {
-                    const uint64_t disk_bytes = show_free ? c->free_bytes() : c->used_bytes;
-                    fractions[static_cast<size_t>(segments)] =
-                        static_cast<float>(static_cast<double>(disk_bytes) / static_cast<double>(total->total_bytes));
-                    segment_colors[static_cast<size_t>(segments)] = colors[static_cast<size_t>(i)];
-                    ++segments;
-                }
-            }
-            StackedBar(bar, fractions.data(), segment_colors.data(), segments);
-        }
+        Meter(bar, static_cast<double>(primary_bytes) / static_cast<double>(shown.total_bytes), theme_.accent);
     }
 
     // 读写速率最宽（“999.9 MB/s”），温度最窄；没有任何盘报温度时只排三列
-    const float indent = total ? kSwatchIndent : 0.0f;
-    const float col_area = iw - indent;
-    const float col_w[] = {any_temp ? col_area * 0.28f : col_area / 3, any_temp ? col_area * 0.28f : col_area / 3,
-                           any_temp ? col_area * 0.25f : col_area / 3, col_area * 0.19f};
+    const float col_w[] = {any_temp ? iw * 0.28f : iw / 3, any_temp ? iw * 0.28f : iw / 3,
+                           any_temp ? iw * 0.25f : iw / 3, iw * 0.19f};
     for (int i = 0; i < st.count; ++i) {
         const sampler::DiskReadings& d = st.disks[static_cast<size_t>(i)];
         const bool has_capacity = total && capacity[static_cast<size_t>(i)];
@@ -1585,20 +1553,16 @@ float FlyoutWindow::DrawDiskPanel(float x, float y, float w) {
         }
         float cy = row.top + 6;
 
-        // 第一行：色块（容量条上对应的段）、卷（没有卷时用盘号）、型号
-        if (has_capacity) {
-            Fill(Rect(ix, cy + 6, ix + 8, cy + 14), colors[static_cast<size_t>(i)], 2.0f);
-        }
+        // 第一行：卷（没有卷时用盘号）、型号
         wchar_t title[32];
         if (d.letters[0]) {
             wcscpy_s(title, d.letters);
         } else {
             _snwprintf_s(title, _TRUNCATE, Str().kDiskUnnamed, d.number);
         }
-        const float tx = ix + indent;
         const float title_w = TextWidth(title, 14.0f, true);
-        Text(title, 14.0f, true, Rect(tx, cy, tx + title_w + 1, cy + 20), theme_.text);
-        Text(d.model, 13.0f, false, Rect(tx + title_w + 8, cy, right, cy + 20), theme_.text2,
+        Text(title, 14.0f, true, Rect(ix, cy, ix + title_w + 1, cy + 20), theme_.text);
+        Text(d.model, 13.0f, false, Rect(ix + title_w + 8, cy, right, cy + 20), theme_.text2,
              DWRITE_TEXT_ALIGNMENT_LEADING, true);
         cy += 22;
 
@@ -1625,7 +1589,7 @@ float FlyoutWindow::DrawDiskPanel(float x, float y, float w) {
                      {Str().kColumnWrite, write, theme_.text},
                      {Str().kStorageActive, active, theme_.text},
                      {Str().kStorageTemp, temp, temp_color}};
-        float cx = tx;
+        float cx = ix;
         for (int c = 0; c < (any_temp ? 4 : 3); ++c) {
             // 只有 NVMe 盘有温度；别的盘这一格空着，不写“—”冒充读不到
             if (cells[c].value[0]) {

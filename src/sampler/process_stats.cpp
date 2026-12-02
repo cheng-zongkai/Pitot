@@ -1,6 +1,7 @@
 #include "sampler/process_stats.h"
 
 #include <algorithm>
+#include <cmath>
 #include <utility>
 
 namespace pitot::sampler {
@@ -34,6 +35,7 @@ void ProcessStats::Reserve(size_t processes) {
     groups_.reserve(processes);
     disk_held_.reserve(processes);
     next_disk_held_.reserve(processes);
+    disk_raw_.reserve(processes);
     disk_usage_.reserve(processes);
     disk_groups_.Reserve(processes);
 }
@@ -49,6 +51,7 @@ void ProcessStats::Reset() {
     std::vector<Group>().swap(groups_);
     std::vector<DiskHeld>().swap(disk_held_);
     std::vector<DiskHeld>().swap(next_disk_held_);
+    std::vector<DiskRaw>().swap(disk_raw_);
     std::vector<IoProcessUsage>().swap(disk_usage_);
     disk_groups_.Reset();
 }
@@ -64,17 +67,21 @@ double ProcessStats::ToPercent(int64_t delta) const {
 }
 
 void ProcessStats::Update(std::span<ProcessRecord> records, std::optional<double> cpu_total, double capacity_100ns,
-                          double elapsed_seconds, int top_n, Snapshot& out) {
+                          double elapsed_seconds, int top_n, Snapshot& out, DiskTotals disk_totals) {
     top_n = std::clamp(top_n, 0, kMaxTopProcesses);
     std::sort(records.begin(), records.end(),
               [](const ProcessRecord& a, const ProcessRecord& b) { return a.pid < b.pid; });
 
     // 1. 和上一轮按 pid 归并，算每个进程本轮用掉的 CPU 时间与磁盘读写字节
     deltas_.assign(records.size(), 0);
+    disk_raw_.clear();
     disk_usage_.clear();
     next_disk_held_.clear();
     busy_ = 0;
     bool any_disk_valid = false;
+    uint64_t hidden_read_delta = 0;
+    uint64_t hidden_write_delta = 0;
+    size_t system_idx = SIZE_MAX;
     const bool compute_disk = primed_ && elapsed_seconds > 0.0;
     if (compute_disk) {
         disk_clock_ += elapsed_seconds;
@@ -100,7 +107,7 @@ void ProcessStats::Update(std::span<ProcessRecord> records, std::optional<double
                 continue;
             }
             any_disk_valid = true;
-            if (r.pid == 0 || r.group == kHiddenGroup) {
+            if (r.pid == 0) {
                 continue;
             }
             uint64_t read_delta = 0;
@@ -116,21 +123,75 @@ void ProcessStats::Update(std::span<ProcessRecord> records, std::optional<double
                 read_delta = r.disk_read_bytes;
                 write_delta = r.disk_write_bytes;
             }
+            if (r.group == kHiddenGroup) {
+                if (r.disk_to_system) {
+                    // Memory Compression 等系统内部进程的磁盘增量并入 System（D-093）
+                    hidden_read_delta += read_delta;
+                    hidden_write_delta += write_delta;
+                }
+                continue;
+            }
             while (h < disk_held_.size() && disk_held_[h].pid < r.pid) {
                 ++h;
             }
             const bool same_held =
                 h < disk_held_.size() && disk_held_[h].pid == r.pid && disk_held_[h].create_time == r.create_time;
-            if (read_delta + write_delta > 0) {
-                disk_usage_.push_back({static_cast<uint32_t>(r.pid), static_cast<double>(read_delta) / elapsed_seconds,
-                                       static_cast<double>(write_delta) / elapsed_seconds, r.group});
-                next_disk_held_.push_back({r.pid, r.create_time, disk_clock_});
-            } else if (same_held && disk_clock_ - disk_held_[h].last_seen <= kDiskHoldSeconds) {
-                disk_usage_.push_back({static_cast<uint32_t>(r.pid), 0.0, 0.0, r.group});
-                next_disk_held_.push_back(disk_held_[h]);
+            const bool held = same_held && disk_clock_ - disk_held_[h].last_seen <= kDiskHoldSeconds;
+            const bool is_system = r.pid == kSystemPid;
+            if (read_delta + write_delta > 0 || held || is_system) {
+                if (is_system) {
+                    system_idx = disk_raw_.size();
+                }
+                disk_raw_.push_back({r.pid, r.create_time, r.group, static_cast<double>(read_delta) / elapsed_seconds,
+                                     static_cast<double>(write_delta) / elapsed_seconds,
+                                     held ? disk_held_[h].last_seen : 0.0, held});
             }
         }
         if (compute_disk) {
+            if (system_idx != SIZE_MAX && (hidden_read_delta > 0 || hidden_write_delta > 0)) {
+                disk_raw_[system_idx].read_rate += static_cast<double>(hidden_read_delta) / elapsed_seconds;
+                disk_raw_[system_idx].write_rate += static_cast<double>(hidden_write_delta) / elapsed_seconds;
+            }
+            double sum_read = 0.0;
+            double sum_write = 0.0;
+            for (const DiskRaw& d : disk_raw_) {
+                sum_read += d.read_rate;
+                sum_write += d.write_rate;
+            }
+            // 按读 / 写分别与物理磁盘总速率双向对账（D-093）：
+            // 逻辑缓冲写入超过落盘速率时按比例缩放；物理落盘存在未归属差额（Lazy Writer 刷盘、
+            // 内核/页面文件写入、短命进程退出）时补记到 System（PID 4）
+            if (disk_totals.read_bytes_per_sec && std::isfinite(*disk_totals.read_bytes_per_sec)) {
+                const double total = std::max(0.0, *disk_totals.read_bytes_per_sec);
+                if (sum_read > total && sum_read > 0.0) {
+                    const double scale = total / sum_read;
+                    for (DiskRaw& d : disk_raw_) {
+                        d.read_rate *= scale;
+                    }
+                } else if (system_idx != SIZE_MAX && total - sum_read >= kDiskResidualFloor) {
+                    disk_raw_[system_idx].read_rate += total - sum_read;
+                }
+            }
+            if (disk_totals.write_bytes_per_sec && std::isfinite(*disk_totals.write_bytes_per_sec)) {
+                const double total = std::max(0.0, *disk_totals.write_bytes_per_sec);
+                if (sum_write > total && sum_write > 0.0) {
+                    const double scale = total / sum_write;
+                    for (DiskRaw& d : disk_raw_) {
+                        d.write_rate *= scale;
+                    }
+                } else if (system_idx != SIZE_MAX && total - sum_write >= kDiskResidualFloor) {
+                    disk_raw_[system_idx].write_rate += total - sum_write;
+                }
+            }
+            for (const DiskRaw& d : disk_raw_) {
+                if (d.read_rate > 0.0 || d.write_rate > 0.0) {
+                    disk_usage_.push_back({static_cast<uint32_t>(d.pid), d.read_rate, d.write_rate, d.group});
+                    next_disk_held_.push_back({d.pid, d.create_time, disk_clock_});
+                } else if (d.held) {
+                    disk_usage_.push_back({static_cast<uint32_t>(d.pid), 0.0, 0.0, d.group});
+                    next_disk_held_.push_back({d.pid, d.create_time, d.last_seen});
+                }
+            }
             disk_held_.swap(next_disk_held_);
         }
     }

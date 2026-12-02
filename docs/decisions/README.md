@@ -42,7 +42,8 @@ These records describe the rationale for lasting architectural, licensing, concu
 | [D-084](D-084.md) | Intel CPU sensors through the PawnIO `IntelMSR` module | Accepted | 2026-11-11 | |
 | [D-085](D-085.md) | Common motherboard Super I/O chips and explicit write policy | Accepted | 2026-11-11 | Updates D-003 |
 | [D-091](D-091.md) | Windows installer built with Inno Setup | Accepted | 2026-11-16 | Packages D-033's DLL |
-| [D-092](D-092.md) | Per-process disk I/O uses `SystemExtendedProcessInformation` disk counters | Accepted | 2026-11-30 | Refines D-007 |
+| [D-092](D-092.md) | Per-process disk I/O uses `SystemExtendedProcessInformation` disk counters | Accepted | 2026-11-30 | Refines D-007; refined by D-093 |
+| [D-093](D-093.md) | Reconcile per-process disk counters against physical disk rates | Accepted | 2026-12-02 | Refines D-092 |
 
 ## Folded decisions
 

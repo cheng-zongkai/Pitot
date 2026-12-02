@@ -22,6 +22,10 @@ namespace pitot::sensors {
 class StorageSensor {
 public:
     bool Init();
+    // 采集 PDH 磁盘计数器快照，便于紧接着抓进程磁盘快照对齐同一时间边界（D-093）
+    bool CollectCounters();
+    // 完成盘重扫、NVMe 测温并格式化本轮速率
+    void FinishSample(ULONGLONG now_ms, bool collected, sampler::StorageReadings& out);
     void Sample(ULONGLONG now_ms, sampler::StorageReadings& out);
 
 private:

@@ -1,10 +1,10 @@
 # Progress
 
-Last updated: 2026-11-30
+Last updated: 2026-12-02
 
 ## Status
 
-All eight milestones (M1–M8) are accepted and verified on the primary machine. Debug and Release compile with zero warnings, and all 165 unit tests pass. See the [measurement baseline](hardware.md#measurement-baseline) for the test machine.
+All eight milestones (M1–M8) are accepted and verified on the primary machine. Debug and Release compile with zero warnings, and all 168 unit tests pass. See the [measurement baseline](hardware.md#measurement-baseline) for the test machine.
 
 | Milestone | Status | Scope and verification |
 | --- | --- | --- |
@@ -27,7 +27,7 @@ These checks need matching hardware or a clean Windows installation. Search [exi
 - **[Other motherboard Super I/O chips](subsystems/board-sensors.md):** Nuvoton NCT6779D–NCT6799D (including BIOS I/O unlock), ITE IT86xx/IT87xx (dual-chip), and Fintek F718xx.
 - **[PawnIO interactive installer](subsystems/pawnio.md#missing-driver):** Clean Windows 11 machine without PawnIO.
 - **[Windows installer](decisions/D-091.md):** The compile and the Chinese wizard's first page were checked. Test install, upgrade over a running Pitot (clean close via `WM_CLOSE`), removal of a stale `PitotAdlx.dll`, and uninstall (autostart task removal, user data kept).
-- **[Per-process disk activity](subsystems/storage.md):** Compare live read and write rates with Task Manager, including buffered writes, and check that Storage works independently of the Network ETW session.
+- **[Per-process disk activity](subsystems/storage.md):** Compare live read and write rates with Task Manager, including burst and sustained buffered writes plus Lazy Writer / `System` flushes ([D-093](decisions/D-093.md)), and check that Storage works independently of the Network ETW session.
 - **[Flyout opening time on other Win11 PCs](subsystems/flyout.md#verification):** Collect phase timing logs on machines that previously exhibited ~1 s open stalls.
 
 ## Release

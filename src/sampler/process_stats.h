@@ -23,6 +23,7 @@ struct ProcessRecord {
     uint64_t disk_read_bytes = 0; // 累计磁盘读字节（PROCESS_DISK_COUNTERS.BytesRead，D-092）
     uint64_t disk_write_bytes = 0;// 累计磁盘写字节（PROCESS_DISK_COUNTERS.BytesWritten，D-092）
     bool disk_valid = false;      // 本条记录是否包含有效的磁盘扩展计数
+    bool disk_to_system = false;  // 隐藏进程（如 Memory Compression）的磁盘读写并入 System（D-093）
     uint32_t group = 0;           // 所属程序，调用方按可执行文件路径分配；kHiddenGroup 表示不显示
 };
 
@@ -54,18 +55,29 @@ private:
     std::vector<Group> groups_;
 };
 
-// 从相邻两轮进程快照算 CPU / 内存 / 磁盘三个进程列表（D-027、D-030、D-092）：
+// 本轮物理磁盘总读写速率（来自存储卡片 PDH 读数），用于与进程磁盘计数对账（D-093）
+struct DiskTotals {
+    std::optional<double> read_bytes_per_sec;
+    std::optional<double> write_bytes_per_sec;
+};
+
+// 从相邻两轮进程快照算 CPU / 内存 / 磁盘三个进程列表（D-027、D-030、D-092、D-093）：
 // - 同一个 group 的进程合并成一行，并记下其中数值最大的几个进程（展开用）。
 // - CPU 按两轮之间的 CPU 时间差值算；本轮新出现的进程（包括 pid 被复用的）整段 CPU 时间都算在本轮。
 // - 有系统总利用率时，各进程按 CPU 时间占比分摊总利用率，和任务管理器一样各行之和等于总数
 //   （“% Processor Utility”考虑了频率，单纯的时间占比和总数对不上）。
-// - 磁盘读写速率按两轮之间 PROCESS_DISK_COUNTERS 的差值除以本轮时长算，最近 kDiskHoldSeconds 内
-//   有过读写的进程在空闲轮仍以 0 保留一行（D-061）。
+// - 磁盘读写速率按两轮之间 PROCESS_DISK_COUNTERS 的差值除以本轮时长算，并与物理磁盘总速率做双向对账：
+//   逻辑缓冲写入超过落盘速率时按比例缩放，物理落盘存在 >= kDiskResidualFloor 的未归属差额（Lazy Writer
+//   刷盘、内核/页面文件写入、短命进程退出）时补记到 System（PID 4）；被隐藏的非空闲进程（如 Memory Compression）
+//   的磁盘增量并入 System。最近 kDiskHoldSeconds 内有过读写的进程在空闲轮仍以 0 保留一行（D-061）。
 // 稳态不分配堆内存：容器用 Reserve 预留，进程数超过预留量时才会增长。
 // 输出的 ProcessEntry 只填 app_id、value（及磁盘的 value2）、count、children；名称和图标由调用方按 app_id 补。
 class ProcessStats {
 public:
     static constexpr double kDiskHoldSeconds = 5.0;
+    static constexpr uint64_t kSystemPid = 4;
+    // 低于 1 KB/s 在界面上显示为 0 KB/s（FormatRate），避免时钟边界微小抖动刷出 0 KB/s 的 System 行（D-093）
+    static constexpr double kDiskResidualFloor = 1024.0;
 
     void Reserve(size_t processes);
     // 丢掉上一轮的数据（浮窗关闭时调用），并释放内存
@@ -74,8 +86,9 @@ public:
     // records 会被重新排序。
     // cpu_total：本轮系统总利用率 0–100；为空时退回按时间占比算，此时需要 capacity_100ns
     // （两轮间隔 × 逻辑处理器数，100 ns 单位）。elapsed_seconds 是本轮 QPC 时长，用于换算磁盘速率。
+    // disk_totals 为本轮物理磁盘读写总速率，任一方向为空时该方向保留原始进程计数速率。
     void Update(std::span<ProcessRecord> records, std::optional<double> cpu_total, double capacity_100ns,
-                double elapsed_seconds, int top_n, Snapshot& out);
+                double elapsed_seconds, int top_n, Snapshot& out, DiskTotals disk_totals = {});
 
 private:
     struct Prev {
@@ -90,6 +103,15 @@ private:
         uint64_t pid;
         int64_t create_time;
         double last_seen;
+    };
+    struct DiskRaw {
+        uint64_t pid;
+        int64_t create_time;
+        uint32_t group;
+        double read_rate;
+        double write_rate;
+        double last_seen;
+        bool held;
     };
     struct Group {
         uint32_t id;
@@ -108,6 +130,7 @@ private:
     std::vector<Group> groups_;
     std::vector<DiskHeld> disk_held_;
     std::vector<DiskHeld> next_disk_held_;
+    std::vector<DiskRaw> disk_raw_;
     std::vector<IoProcessUsage> disk_usage_;
     IoProcessGroups disk_groups_;
     double disk_clock_ = 0;

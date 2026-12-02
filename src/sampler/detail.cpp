@@ -63,6 +63,8 @@ void DetailSampler::Reset() {
     std::vector<ProcessApp>().swap(process_apps_);
     std::vector<ProcessApp>().swap(next_process_apps_);
     last_qpc_ = 0;
+    captured_qpc_ = 0;
+    captured_ = false;
 }
 
 void DetailSampler::FreeBuffer() {
@@ -74,7 +76,14 @@ void DetailSampler::FreeBuffer() {
     }
 }
 
-void DetailSampler::Sample(std::optional<double> cpu_total, int top_n, bool english, Snapshot& s) {
+bool DetailSampler::CaptureProcesses() {
+    captured_ = QueryProcesses();
+    captured_qpc_ = captured_ ? Qpc() : 0;
+    return captured_;
+}
+
+void DetailSampler::Sample(std::optional<double> cpu_total, DiskTotals disk_totals, int top_n, bool english,
+                           Snapshot& s) {
     s.detail = true;
     if (english != english_names_) {
         // 界面语言变了，友好名称按新语言重新取
@@ -93,7 +102,7 @@ void DetailSampler::Sample(std::optional<double> cpu_total, int top_n, bool engl
     }
     SampleSwap(s);
     SampleMemoryLists(s);
-    SampleProcesses(cpu_total, top_n, s);
+    SampleProcesses(cpu_total, disk_totals, top_n, s);
 }
 
 void DetailSampler::SampleSwap(Snapshot& s) {
@@ -171,11 +180,17 @@ bool DetailSampler::QueryProcesses() {
     return false;
 }
 
-void DetailSampler::SampleProcesses(std::optional<double> cpu_total, int top_n, Snapshot& s) {
-    if (!QueryProcesses()) {
-        return;
+void DetailSampler::SampleProcesses(std::optional<double> cpu_total, DiskTotals disk_totals, int top_n, Snapshot& s) {
+    int64_t qpc_now = 0;
+    if (captured_) {
+        captured_ = false;
+        qpc_now = captured_qpc_;
+    } else {
+        if (!QueryProcesses()) {
+            return;
+        }
+        qpc_now = Qpc();
     }
-    const int64_t qpc_now = Qpc();
     if (records_.capacity() == 0) {
         records_.reserve(kReserveProcesses);
         stats_.Reserve(kReserveProcesses);
@@ -207,8 +222,9 @@ void DetailSampler::SampleProcesses(std::optional<double> cpu_total, int top_n, 
         if (r.pid == 0 || name_length == 0) {
             r.group = kHiddenGroup;  // 空闲进程
         } else if (EqualsIgnoreCase(name, name_length, kMemoryCompression)) {
-            // 不进列表，在内存面板单独显示为“已压缩”
+            // 不进列表，在内存面板单独显示为“已压缩”；其磁盘读写（页面文件解压/换入）并入 System（D-093）
             r.group = kHiddenGroup;
+            r.disk_to_system = true;
             s.compressed_bytes = static_cast<uint64_t>(p->WorkingSetSize);
         } else {
             // 上一轮见过的进程直接沿用它的程序编号，只有新进程才去查路径
@@ -234,7 +250,7 @@ void DetailSampler::SampleProcesses(std::optional<double> cpu_total, int top_n, 
     const double elapsed = last_qpc_ ? QpcSeconds(qpc_now - last_qpc_) : 0.0;
     last_qpc_ = qpc_now;
     const double capacity = elapsed > 0.0 ? elapsed * 1e7 * cpu_count_ : 0.0;
-    stats_.Update(records_, cpu_total, capacity, elapsed, top_n, s);
+    stats_.Update(records_, cpu_total, capacity, elapsed, top_n, s, disk_totals);
     FillNames(s.top_memory, s.top_memory_count);
     FillNames(s.top_cpu, s.top_cpu_count);
     FillNames(s.top_disk, s.top_disk_count);

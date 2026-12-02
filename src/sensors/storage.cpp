@@ -228,10 +228,12 @@ void StorageSensor::CollectRates(bool collected) {
     }
 }
 
-void StorageSensor::Sample(ULONGLONG now_ms, sampler::StorageReadings& out) {
-    // 先记下计数器，再做可能很慢的重新扫描和温度查询：速率区间的终点要和进程列表的 ETW 分界
-    // 在同一时刻（D-063）。格式化放在后面，按扫描后的盘对应
-    const bool collected = query_ && PdhCollectQueryData(query_.get()) == ERROR_SUCCESS;
+bool StorageSensor::CollectCounters() {
+    return query_ && PdhCollectQueryData(query_.get()) == ERROR_SUCCESS;
+}
+
+void StorageSensor::FinishSample(ULONGLONG now_ms, bool collected, sampler::StorageReadings& out) {
+    // 计数器已在 CollectCounters 里记下，这里再做可能较慢的重扫和温度查询，最后按扫描后的盘格式化速率
     if (!scanned_ || now_ms - last_rescan_ >= kRescanMs) {
         Rescan();
         if (!scanned_) {
@@ -264,6 +266,10 @@ void StorageSensor::Sample(ULONGLONG now_ms, sampler::StorageReadings& out) {
         o.free_bytes = d.free_bytes;
         o.temperature = d.temperature;
     }
+}
+
+void StorageSensor::Sample(ULONGLONG now_ms, sampler::StorageReadings& out) {
+    FinishSample(now_ms, CollectCounters(), out);
 }
 
 }  // namespace pitot::sensors

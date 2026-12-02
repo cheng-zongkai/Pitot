@@ -24,8 +24,10 @@ public:
 
     // 打开读内存页面列表需要的特权（管理员令牌里有，但默认是禁用的）
     void Init();
+    // 提前抓取进程快照并记下 QPC 时刻，便于与 PDH 磁盘计数器对齐同一采样边界（D-093）
+    bool CaptureProcesses();
     // english 为真时进程友好名称取文件自带的中性（英文）版本，否则取系统显示语言的本地化版本
-    void Sample(std::optional<double> cpu_total, int top_n, bool english, Snapshot& s);
+    void Sample(std::optional<double> cpu_total, DiskTotals disk_totals, int top_n, bool english, Snapshot& s);
     // GPU 进程列表：usage 来自 GpuProcessSampler（按 pid 排好），在 Sample 之后调用，借用同一轮的进程 → 程序映射。
     // valid 为假表示利用率还没有（第一轮）
     void SampleGpu(std::vector<GpuProcessUsage>& usage, bool valid, int top_n, Snapshot& s);
@@ -53,7 +55,7 @@ private:
     bool QueryProcesses();
     // 按 pid 归并找程序编号：pids 递增调用，cursor 从 0 开始。进程快照里没有的（刚退出）返回 kHiddenGroup
     uint32_t AppOfPid(uint32_t pid, size_t& cursor) const;
-    void SampleProcesses(std::optional<double> cpu_total, int top_n, Snapshot& s);
+    void SampleProcesses(std::optional<double> cpu_total, DiskTotals disk_totals, int top_n, Snapshot& s);
     void SampleMemoryLists(Snapshot& s);
     void FreeBuffer();
     uint32_t AppFor(uint64_t pid, const wchar_t* image, size_t image_length);
@@ -75,6 +77,8 @@ private:
     std::vector<ProcessApp> process_apps_;
     std::vector<ProcessApp> next_process_apps_;
     int64_t last_qpc_ = 0;
+    int64_t captured_qpc_ = 0;
+    bool captured_ = false;
     DWORD cpu_count_ = 1;
     bool english_names_ = false;
     bool lists_denied_ = false;  // 没有权限就不再每轮重试

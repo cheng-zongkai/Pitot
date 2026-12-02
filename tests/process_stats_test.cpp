@@ -294,3 +294,77 @@ TEST_CASE("process stats: missing disk counters degrade without fake zeros") {
     CHECK(s.top_cpu_valid);
     CHECK(!s.top_disk_valid && s.top_disk_count == 0);
 }
+
+TEST_CASE("process stats: disk reconciliation attributes Lazy Writer residual to System") {
+    using pitot::sampler::DiskTotals;
+    ProcessStats stats;
+    stats.Reserve(8);
+    Snapshot s;
+    std::vector<ProcessRecord> r1 = {DiskProc(4, 1, 0, 0, 1), DiskProc(100, 2, 0, 0, 1)};
+    stats.Update(r1, std::nullopt, 0, 0.0, 5, s);
+
+    // 物理磁盘写 6.5 MB/s，进程计数里只有 App 2 写了 0.2 MB/s、System 写了 0：差额 6.3 MB/s 补记到 System
+    std::vector<ProcessRecord> r2 = {DiskProc(4, 1, 0, 0, 1), DiskProc(100, 2, 0, 200'000, 1)};
+    stats.Update(r2, std::nullopt, 0, 1.0, 5, s, DiskTotals{0.0, 6'500'000.0});
+    CHECK(s.top_disk_valid && s.top_disk_count == 2);
+    CHECK(s.top_disk[0].app_id == 1u && Near(s.top_disk[0].value, 0.0) && Near(s.top_disk[0].value2, 6'300'000.0));
+    CHECK(s.top_disk[1].app_id == 2u && Near(s.top_disk[1].value, 0.0) && Near(s.top_disk[1].value2, 200'000.0));
+
+    // 差额低于 1 KB/s（显示为 0 KB/s）且 System 此前未活跃时，不刷出多余的 System 行
+    ProcessStats stats2;
+    Snapshot s2;
+    std::vector<ProcessRecord> a1 = {DiskProc(4, 1, 0, 0, 1), DiskProc(100, 2, 0, 0, 1)};
+    std::vector<ProcessRecord> a2 = {DiskProc(4, 1, 0, 0, 1), DiskProc(100, 2, 0, 500'000, 1)};
+    stats2.Update(a1, std::nullopt, 0, 0.0, 5, s2);
+    stats2.Update(a2, std::nullopt, 0, 1.0, 5, s2, DiskTotals{500.0, 500'800.0});
+    CHECK(s2.top_disk_valid && s2.top_disk_count == 1);
+    CHECK(s2.top_disk[0].app_id == 2u && Near(s2.top_disk[0].value2, 500'000.0));
+}
+
+TEST_CASE("process stats: disk reconciliation scales excess buffered writes and folds Memory Compression") {
+    using pitot::sampler::DiskTotals;
+    ProcessStats stats;
+    stats.Reserve(8);
+    Snapshot s;
+    ProcessRecord mc1 = DiskProc(300, kHiddenGroup, 0, 0, 1);
+    mc1.disk_to_system = true;
+    std::vector<ProcessRecord> r1 = {DiskProc(4, 1, 0, 0, 1), DiskProc(100, 2, 0, 0, 1), DiskProc(200, 3, 0, 0, 1), mc1};
+    stats.Update(r1, std::nullopt, 0, 0.0, 5, s);
+
+    // 读方向：Memory Compression 读 1 MB + App 2 读 0，物理读 3 MB/s → System 得到 1 MB（并入）+ 2 MB（差额）= 3 MB/s；
+    // 写方向：App 2 缓冲写 60 MB + App 3 缓冲写 40 MB（合计 100 MB/s），物理写 10 MB/s → 按比例缩放到 6 MB/s 和 4 MB/s
+    ProcessRecord mc2 = DiskProc(300, kHiddenGroup, 1'000'000, 0, 1);
+    mc2.disk_to_system = true;
+    std::vector<ProcessRecord> r2 = {
+        DiskProc(4, 1, 0, 0, 1),
+        DiskProc(100, 2, 0, 60'000'000, 1),
+        DiskProc(200, 3, 0, 40'000'000, 1),
+        mc2,
+    };
+    stats.Update(r2, std::nullopt, 0, 1.0, 5, s, DiskTotals{3'000'000.0, 10'000'000.0});
+    CHECK(s.top_disk_valid && s.top_disk_count == 3);
+    CHECK(s.top_disk[0].app_id == 2u && Near(s.top_disk[0].value, 0.0) && Near(s.top_disk[0].value2, 6'000'000.0));
+    CHECK(s.top_disk[1].app_id == 3u && Near(s.top_disk[1].value, 0.0) && Near(s.top_disk[1].value2, 4'000'000.0));
+    CHECK(s.top_disk[2].app_id == 1u && Near(s.top_disk[2].value, 3'000'000.0) && Near(s.top_disk[2].value2, 0.0));
+}
+
+TEST_CASE("process stats: buffered write scaled to zero does not add idle row, held rows remain") {
+    using pitot::sampler::DiskTotals;
+    ProcessStats stats;
+    stats.Reserve(8);
+    Snapshot s;
+    std::vector<ProcessRecord> r1 = {DiskProc(4, 1, 0, 0, 1), DiskProc(100, 2, 0, 0, 1), DiskProc(200, 3, 0, 0, 1)};
+    stats.Update(r1, std::nullopt, 0, 0.0, 5, s);
+
+    // 第 2 轮：App 2 实际写入 5 MB/s，进入 5 秒保留期
+    std::vector<ProcessRecord> r2 = {DiskProc(4, 1, 0, 0, 1), DiskProc(100, 2, 0, 5'000'000, 1), DiskProc(200, 3, 0, 0, 1)};
+    stats.Update(r2, std::nullopt, 0, 1.0, 5, s, DiskTotals{0.0, 5'000'000.0});
+    CHECK(s.top_disk_count == 1 && s.top_disk[0].app_id == 2u);
+
+    // 第 3 轮：物理盘完全空闲（0 B/s），App 3 刚写了 2 MB 到缓存被缩放到 0，不应新增 0 行；App 2 继续保留为 0
+    std::vector<ProcessRecord> r3 = {DiskProc(4, 1, 0, 0, 1), DiskProc(100, 2, 0, 5'000'000, 1),
+                                     DiskProc(200, 3, 0, 2'000'000, 1)};
+    stats.Update(r3, std::nullopt, 0, 1.0, 5, s, DiskTotals{0.0, 0.0});
+    CHECK(s.top_disk_valid && s.top_disk_count == 1);
+    CHECK(s.top_disk[0].app_id == 2u && Near(s.top_disk[0].value, 0.0) && Near(s.top_disk[0].value2, 0.0));
+}
