@@ -1,8 +1,7 @@
-## What's new in 0.1.2
+## What's new in 0.1.3
 
-- Storage reports buffered disk writes under the application that issued them.
-- The Storage capacity card can show used or free space and remembers the selected view.
-- The kernel ETW session now runs only while the Network panel needs it.
+- Storage reconciles per-process disk read and write rates against total physical disk throughput, keeping buffered write bursts aligned with the Disk card and attributing deferred Lazy Writer / kernel flushes to `System` (PID 4).
+- Added a bilingual Chinese/English README (Simplified Chinese default) with a latest release badge.
 
 ## Downloads
 
@@ -19,4 +18,4 @@ Both contain `Pitot.exe`, `PitotNvidia.dll`, `PitotAdlx.dll` and the license fil
 - Windows 11 x64. Pitot asks for administrator rights (UAC prompt) on every launch until you turn on **Start at logon**.
 - The installer and binaries are not code-signed, so Windows SmartScreen may warn. Click **More info**, then **Run anyway**, if you trust the download.
 - CPU and motherboard sensors need the [PawnIO](https://pawnio.eu/) driver. Pitot offers to download its installer on first launch.
-- Pitot was tested on one machine (Ryzen 7 5700X, MSI B550, Radeon RX 9060 XT). The [known limitations](https://github.com/cheng-zongkai/Pitot#known-limitations) list the paths that have not run on real hardware yet. Hardware reports are welcome.
+- Pitot was tested on one machine (Ryzen 7 5700X, MSI B550, Radeon RX 9060 XT). The [known limitations](https://github.com/cheng-zongkai/Pitot/blob/main/README.en.md#known-limitations) list the paths that have not run on real hardware yet. Hardware reports are welcome.
