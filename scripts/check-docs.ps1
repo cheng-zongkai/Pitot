@@ -97,10 +97,13 @@ foreach ($f in $mdFiles) {
     }
 }
 
-# 5. Documentation is English. Chinese UI strings may be quoted, so allow a small share
-#    of CJK characters; a larger share means a paragraph was written in Chinese.
+# 5. Documentation is English (except the Chinese default README and localized READMEs).
+#    Chinese UI strings may be quoted, so allow a small share of CJK characters; a larger
+#    share means a paragraph was written in Chinese.
 $cjkPattern = '[' + [char]0x3400 + '-' + [char]0x9fff + ']'
 foreach ($f in $mdFiles) {
+    $rel = Rel $f.FullName
+    if ($rel -eq 'README.md' -or $rel -match '^README\.[a-zA-Z-]+\.md$') { continue }
     $text = (Read-Lines $f.FullName) -join "`n"
     $cjk = [regex]::Matches($text, $cjkPattern).Count
     $all = ($text -replace '\s', '').Length
